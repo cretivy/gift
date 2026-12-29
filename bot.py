@@ -1,0 +1,767 @@
+import asyncio
+import html
+import logging
+import os
+import random
+import sqlite3
+from datetime import datetime
+from typing import Optional
+
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ChatMemberStatus, ParseMode
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.filters import Command, CommandObject, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+)
+
+# ==============================================================================
+# ⚙️ SOZLAMALAR (BU YERGA O'Z MA'LUMOTLARINGIZNI KIRITING)
+# ==============================================================================
+BOT_TOKEN = os.getenv("BOT_TOKEN", "BOT_TOKEN_SHU_YERGA")
+ADMIN_ID = int(os.getenv("ADMIN_ID", "123456789"))  # <-- O'zingizning Telegram ID raqamingizni yozing
+KANAL_1 = os.getenv("KANAL_1", "@kanal1")           # <-- 1-kanal username (masalan: @mychannel1) yoki ID (-100...)
+KANAL_2 = os.getenv("KANAL_2", "@kanal2")           # <-- 2-kanal username (masalan: @mychannel2) yoki ID (-100...)
+
+# Agar kanallar yopiq (private) bo'lsa, taklif havolalarini shu yerga yozishingiz mumkin.
+# Ochiq (@username) kanallar uchun None qoldirsangiz, havola avtomatik yasaladi.
+KANAL_1_LINK = os.getenv("KANAL_1_LINK", "")
+KANAL_2_LINK = os.getenv("KANAL_2_LINK", "")
+
+DB_PATH = os.getenv("DB_PATH", "giveaway.db")
+
+# Tanlov shartlari va sovrinlar matni (xohishingizga ko'ra tahrirlang)
+CONTEST_INFO_TEXT = (
+    "🎁 <b>TANLOV SHARTLARI VA SOVRINLAR</b>\n\n"
+    "📌 <b>Ishtirok etish shartlari:</b>\n"
+    "1. Ikkala homiy kanalimizga obuna bo'ling.\n"
+    "2. Botdan shaxsiy 🎟 bilet oling.\n"
+    "3. Do'stlaringizni shaxsiy referal havolangiz orqali taklif qiling — "
+    "har bir obuna bo'lgan do'stingiz uchun <b>+1 ta qo'shimcha bilet</b> olasiz!\n\n"
+    "🏆 <b>Sovrinlar:</b>\n"
+    "🥇 1-o'rin — Maxsus sovrin\n"
+    "🥈 2-o'rin — Maxsus sovrin\n"
+    "🥉 3-o'rin — Maxsus sovrin\n\n"
+    "🍀 Barchaga omad tilaymiz! Biletlar soni qancha ko'p bo'lsa, g'olib bo'lish imkoniyati shuncha yuqori!"
+)
+# ==============================================================================
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(name)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+router = Router()
+
+
+# ==============================================================================
+# 🗄 MA'LUMOTLAR BAZASI (SQLite)
+# ==============================================================================
+def get_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    with get_conn() as conn:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                user_id INTEGER PRIMARY KEY,
+                username TEXT,
+                full_name TEXT NOT NULL,
+                referred_by INTEGER,
+                joined_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS pending_referrals (
+                user_id INTEGER PRIMARY KEY,
+                referrer_id INTEGER NOT NULL
+            )
+            """
+        )
+        conn.commit()
+
+
+def save_pending_referral(user_id: int, referrer_id: int) -> None:
+    if user_id == referrer_id:
+        return
+    with get_conn() as conn:
+        existing_user = conn.execute(
+            "SELECT 1 FROM users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        if existing_user:
+            return
+        conn.execute(
+            """
+            INSERT INTO pending_referrals (user_id, referrer_id)
+            VALUES (?, ?)
+            ON CONFLICT(user_id) DO NOTHING
+            """,
+            (user_id, referrer_id),
+        )
+        conn.commit()
+
+
+def pop_pending_referral(user_id: int) -> Optional[int]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT referrer_id FROM pending_referrals WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if row:
+            conn.execute(
+                "DELETE FROM pending_referrals WHERE user_id = ?",
+                (user_id,),
+            )
+            conn.commit()
+            return int(row["referrer_id"])
+    return None
+
+
+def get_user(user_id: int) -> Optional[sqlite3.Row]:
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT * FROM users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+
+
+def register_user_and_issue_ticket(
+    user_id: int,
+    username: Optional[str],
+    full_name: str,
+    referrer_id: Optional[int] = None,
+) -> tuple[bool, int, Optional[int]]:
+    """
+    Foydalanuvchini bazaga qo'shadi va unga takrorlanmas bilet beradi.
+    Qaytaradi: (yangi_foydalanuvchimi, bilet_raqami, haqiqiy_referrer_id)
+    """
+    now = datetime.now().isoformat(timespec="seconds")
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT user_id FROM users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+
+        if existing:
+            conn.execute(
+                "UPDATE users SET username = ?, full_name = ? WHERE user_id = ?",
+                (username, full_name, user_id),
+            )
+            first_ticket = conn.execute(
+                "SELECT id FROM tickets WHERE user_id = ? ORDER BY id ASC LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            conn.commit()
+            return False, int(first_ticket["id"]) if first_ticket else 0, None
+
+        valid_referrer: Optional[int] = None
+        if referrer_id and referrer_id != user_id:
+            ref_exists = conn.execute(
+                "SELECT 1 FROM users WHERE user_id = ?", (referrer_id,)
+            ).fetchone()
+            if ref_exists:
+                valid_referrer = referrer_id
+
+        conn.execute(
+            """
+            INSERT INTO users (user_id, username, full_name, referred_by, joined_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (user_id, username, full_name, valid_referrer, now),
+        )
+        cur = conn.execute(
+            "INSERT INTO tickets (user_id, created_at) VALUES (?, ?)",
+            (user_id, now),
+        )
+        new_ticket_id = int(cur.lastrowid)
+
+        if valid_referrer:
+            conn.execute(
+                "INSERT INTO tickets (user_id, created_at) VALUES (?, ?)",
+                (valid_referrer, now),
+            )
+
+        conn.commit()
+        return True, new_ticket_id, valid_referrer
+
+
+def get_user_tickets_and_refs(user_id: int) -> tuple[list[int], int]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id FROM tickets WHERE user_id = ? ORDER BY id ASC",
+            (user_id,),
+        ).fetchall()
+        ref_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM users WHERE referred_by = ?",
+            (user_id,),
+        ).fetchone()
+        return [int(r["id"]) for r in rows], int(ref_row["cnt"])
+
+
+def get_stats() -> tuple[int, int]:
+    with get_conn() as conn:
+        users_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
+        tickets_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM tickets").fetchone()["cnt"]
+        return int(users_cnt), int(tickets_cnt)
+
+
+def get_all_user_ids() -> list[int]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT user_id FROM users").fetchall()
+        return [int(r["user_id"]) for r in rows]
+
+
+def draw_random_winners(count: int) -> list[dict]:
+    """
+    Bazadagi barcha biletlar orasidan tasodifiy N ta takrorlanmas g'olibni aniqlaydi.
+    Biletlari ko'p foydalanuvchilarning yutish ehtimoli proporsional ravishda yuqori bo'ladi.
+    """
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT t.id AS ticket_id, u.user_id, u.username, u.full_name
+            FROM tickets t
+            JOIN users u ON u.user_id = t.user_id
+            """
+        ).fetchall()
+
+    if not rows:
+        return []
+
+    ticket_pool = [dict(r) for r in rows]
+    random.shuffle(ticket_pool)
+
+    winners: list[dict] = []
+    seen_users: set[int] = set()
+    for item in ticket_pool:
+        uid = item["user_id"]
+        if uid in seen_users:
+            continue
+        seen_users.add(uid)
+        winners.append(item)
+        if len(winners) >= count:
+            break
+
+    return winners
+
+
+def reset_giveaway_db() -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM tickets")
+        conn.execute("DELETE FROM pending_referrals")
+        conn.execute("DELETE FROM users")
+        conn.execute(
+            "DELETE FROM sqlite_sequence WHERE name IN ('tickets', 'users', 'pending_referrals')"
+        )
+        conn.commit()
+
+
+# ==============================================================================
+# 🔐 MAJBURIY OBUNA TEKSHIRUVI
+# ==============================================================================
+def build_channel_url(channel: str, custom_link: str) -> str:
+    if custom_link:
+        return custom_link
+    if channel.startswith("@"):
+        return f"https://t.me/{channel.lstrip('@')}"
+    return "https://t.me/"
+
+
+async def is_user_subscribed(bot: Bot, user_id: int) -> bool:
+    allowed_statuses = {
+        ChatMemberStatus.MEMBER,
+        ChatMemberStatus.ADMINISTRATOR,
+        ChatMemberStatus.CREATOR,
+    }
+    for channel in (KANAL_1, KANAL_2):
+        try:
+            member = await bot.get_chat_member(chat_id=channel, user_id=user_id)
+            if member.status not in allowed_statuses:
+                return False
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            logger.error("Kanalni tekshirishda xatolik (%s): %s", channel, e)
+            return False
+    return True
+
+
+def subscribe_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="📢 1-kanalga obuna bo'lish",
+                    url=build_channel_url(KANAL_1, KANAL_1_LINK),
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="📢 2-kanalga obuna bo'lish",
+                    url=build_channel_url(KANAL_2, KANAL_2_LINK),
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="✅ Obunani tekshirish",
+                    callback_data="check_subscription",
+                )
+            ],
+        ]
+    )
+
+
+# ==============================================================================
+# ⌨️ KLAVIATURALAR VA FSM HOLATLARI
+# ==============================================================================
+def main_menu_keyboard(user_id: int) -> ReplyKeyboardMarkup:
+    keyboard = [
+        [KeyboardButton(text="🎟 Mening biletlarim")],
+        [
+            KeyboardButton(text="🎁 Tanlov shartlari va sovrinlar"),
+            KeyboardButton(text="📊 Statistika"),
+        ],
+    ]
+    if user_id == ADMIN_ID:
+        keyboard.append([KeyboardButton(text="⚙️ Admin panel")])
+    return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)
+
+
+def admin_panel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="📢 Xabar yuborish (Rassilka)",
+                    callback_data="admin_broadcast",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🏆 Tanlovni yakunlash (G'oliblar)",
+                    callback_data="admin_pick_winners",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🔄 Tanlovni qayta boshlash (Tozalash)",
+                    callback_data="admin_reset_confirm",
+                )
+            ],
+        ]
+    )
+
+
+def cancel_inline_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="❌ Bekor qilish", callback_data="admin_cancel")]
+        ]
+    )
+
+
+class AdminStates(StatesGroup):
+    waiting_broadcast = State()
+    waiting_winner_count = State()
+
+
+# ==============================================================================
+# 🚀 YORDAMCHI FUNKSIYALAR
+# ==============================================================================
+async def complete_registration(
+    bot: Bot,
+    user_id: int,
+    username: Optional[str],
+    full_name: str,
+    chat_id: int,
+) -> None:
+    referrer_id = pop_pending_referral(user_id)
+    is_new, ticket_id, valid_referrer = register_user_and_issue_ticket(
+        user_id=user_id,
+        username=username,
+        full_name=full_name,
+        referrer_id=referrer_id,
+    )
+
+    bot_info = await bot.get_me()
+    ref_link = f"https://t.me/{bot_info.username}?start={user_id}"
+
+    if is_new:
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"🎉 <b>Tabriklaymiz, {html.escape(full_name)}!</b>\n\n"
+                f"Siz tanlovda muvaffaqiyatli ro'yxatdan o'tdingiz!\n"
+                f"🎟 Sizning ilk ishtirokchi biletingiz: <b>#{ticket_id}</b>\n\n"
+                f"🔗 <b>Shaxsiy referal havolangiz:</b>\n"
+                f"<code>{ref_link}</code>\n\n"
+                f"Har bir taklif qilgan do'stingiz uchun sizga <b>+1 ta qo'shimcha bilet</b> beriladi!"
+            ),
+            reply_markup=main_menu_keyboard(user_id),
+        )
+        if valid_referrer:
+            try:
+                ref_tickets, _ = get_user_tickets_and_refs(valid_referrer)
+                await bot.send_message(
+                    chat_id=valid_referrer,
+                    text=(
+                        "🥳 <b>Yangi referal!</b>\n\n"
+                        f"Sizning havolangiz orqali <b>{html.escape(full_name)}</b> tanlovga qo'shildi!\n"
+                        f"🎟 Sizga <b>+1 ta yangi bilet</b> berildi.\n"
+                        f"📊 Jami biletlaringiz soni: <b>{len(ref_tickets)} ta</b>"
+                    ),
+                )
+            except Exception as e:
+                logger.warning("Referrerga xabar yuborilmadi (%s): %s", valid_referrer, e)
+    else:
+        tickets, _ = get_user_tickets_and_refs(user_id)
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"👋 <b>Xush kelibsiz, {html.escape(full_name)}!</b>\n\n"
+                f"Siz tanlov ishtirokchisisiz.\n"
+                f"🎟 Sizda hozir <b>{len(tickets)} ta</b> bilet mavjud.\n\n"
+                f"Quyidagi menyudan kerakli bo'limni tanlang 👇"
+            ),
+            reply_markup=main_menu_keyboard(user_id),
+        )
+
+
+# ==============================================================================
+# 👤 FOYDALANUVCHI HANDLERLARI
+# ==============================================================================
+@router.message(CommandStart())
+async def cmd_start(message: Message, command: CommandObject, bot: Bot) -> None:
+    user = message.from_user
+    if not user:
+        return
+
+    if command.args and command.args.isdigit():
+        save_pending_referral(user.id, int(command.args))
+
+    subscribed = await is_user_subscribed(bot, user.id)
+    if not subscribed:
+        await message.answer(
+            "👋 <b>Assalomu alaykum! Tanlov botimizga xush kelibsiz!</b>\n\n"
+            "🎁 Tanlovda ishtirok etish va 🎟 bilet olish uchun quyidagi "
+            "<b>2 ta kanalga obuna bo'ling</b>, so'ngra <b>«✅ Obunani tekshirish»</b> tugmasini bosing:",
+            reply_markup=subscribe_keyboard(),
+        )
+        return
+
+    await complete_registration(
+        bot=bot,
+        user_id=user.id,
+        username=user.username,
+        full_name=user.full_name,
+        chat_id=message.chat.id,
+    )
+
+
+@router.callback_query(F.data == "check_subscription")
+async def cb_check_subscription(callback: CallbackQuery, bot: Bot) -> None:
+    user = callback.from_user
+    subscribed = await is_user_subscribed(bot, user.id)
+    if not subscribed:
+        await callback.answer(
+            "❌ Siz hali barcha kanallarga obuna bo'lmagansiz!",
+            show_alert=True,
+        )
+        return
+
+    await callback.answer("✅ Obuna tasdiqlandi!")
+    if callback.message:
+        try:
+            await callback.message.delete()
+        except TelegramBadRequest:
+            pass
+
+    await complete_registration(
+        bot=bot,
+        user_id=user.id,
+        username=user.username,
+        full_name=user.full_name,
+        chat_id=user.id,
+    )
+
+
+@router.message(F.text == "🎟 Mening biletlarim")
+async def menu_my_tickets(message: Message, bot: Bot) -> None:
+    user = message.from_user
+    if not user:
+        return
+
+    if not get_user(user.id):
+        await message.answer("Avval /start buyrug'ini bosing va kanallarga obuna bo'ling.")
+        return
+
+    tickets, refs_count = get_user_tickets_and_refs(user.id)
+    bot_info = await bot.get_me()
+    ref_link = f"https://t.me/{bot_info.username}?start={user.id}"
+
+    tickets_preview = ", ".join(f"#{t}" for t in tickets[:30])
+    if len(tickets) > 30:
+        tickets_preview += f" ... (va yana {len(tickets) - 30} ta)"
+
+    await message.answer(
+        f"🎟 <b>SIZNING BILETLARINGIZ</b>\n\n"
+        f"🎫 Jami biletlar soni: <b>{len(tickets)} ta</b>\n"
+        f"👥 Taklif qilgan do'stlaringiz: <b>{refs_count} nafar</b>\n"
+        f"🔢 Bilet raqamlaringiz: <code>{tickets_preview or '—'}</code>\n\n"
+        f"🔗 <b>Shaxsiy referal havolangiz:</b>\n"
+        f"<code>{ref_link}</code>\n\n"
+        f"💡 Havolani do'stlaringizga yuboring — har bir obuna bo'lgan do'stingiz uchun <b>+1 ta bilet</b> olasiz!"
+    )
+
+
+@router.message(F.text == "🎁 Tanlov shartlari va sovrinlar")
+async def menu_contest_info(message: Message) -> None:
+    await message.answer(CONTEST_INFO_TEXT)
+
+
+@router.message(F.text == "📊 Statistika")
+async def menu_stats(message: Message) -> None:
+    users_cnt, tickets_cnt = get_stats()
+    await message.answer(
+        "📊 <b>TANLOV STATISTIKASI</b>\n\n"
+        f"👥 Jami qatnashchilar: <b>{users_cnt} nafar</b>\n"
+        f"🎟 Jami tarqatilgan biletlar: <b>{tickets_cnt} ta</b>\n\n"
+        "🔥 Siz ham do'stlaringizni taklif qilib, imkoniyatingizni oshiring!"
+    )
+
+
+# ==============================================================================
+# 👑 ADMIN PANEL HANDLERLARI
+# ==============================================================================
+@router.message(Command("admin"))
+@router.message(F.text == "⚙️ Admin panel")
+async def open_admin_panel(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id != ADMIN_ID:
+        return
+    await state.clear()
+    users_cnt, tickets_cnt = get_stats()
+    await message.answer(
+        "👑 <b>ADMIN PANEL</b>\n\n"
+        f"👥 Qatnashchilar: <b>{users_cnt}</b>\n"
+        f"🎟 Biletlar: <b>{tickets_cnt}</b>\n\n"
+        "Kerakli amalni tanlang:",
+        reply_markup=admin_panel_keyboard(),
+    )
+
+
+@router.callback_query(F.data == "admin_cancel")
+async def cb_admin_cancel(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await state.clear()
+    await callback.answer("Bekor qilindi")
+    if callback.message:
+        await callback.message.edit_text(
+            "❌ Amal bekor qilindi.\n\n👑 <b>ADMIN PANEL</b>",
+            reply_markup=admin_panel_keyboard(),
+        )
+
+
+# --- 1. Rassilka (Broadcast) ---
+@router.callback_query(F.data == "admin_broadcast")
+async def cb_admin_broadcast(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await state.set_state(AdminStates.waiting_broadcast)
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_text(
+            "📢 <b>BARCHA FOYDALANUVCHILARGA XABAR YUBORISH</b>\n\n"
+            "Yubormoqchi bo'lgan <b>matn</b> yoki <b>rasmli xabaringizni</b> shu yerga yuboring:",
+            reply_markup=cancel_inline_keyboard(),
+        )
+
+
+@router.message(AdminStates.waiting_broadcast)
+async def process_broadcast(message: Message, state: FSMContext, bot: Bot) -> None:
+    if not message.from_user or message.from_user.id != ADMIN_ID:
+        return
+
+    await state.clear()
+    user_ids = get_all_user_ids()
+    if not user_ids:
+        await message.answer("📭 Bazada hali foydalanuvchilar yo'q.")
+        return
+
+    status_msg = await message.answer(
+        f"⏳ Xabar yuborilmoqda... (Jami: {len(user_ids)} ta foydalanuvchi)"
+    )
+
+    sent = 0
+    failed = 0
+    for uid in user_ids:
+        try:
+            await bot.copy_message(
+                chat_id=uid,
+                from_chat_id=message.chat.id,
+                message_id=message.message_id,
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+        await asyncio.sleep(0.05)
+
+    await status_msg.edit_text(
+        "✅ <b>Rassilka yakunlandi!</b>\n\n"
+        f"📤 Yuborildi: <b>{sent} ta</b>\n"
+        f"❌ Yuborilmadi (botni bloklagan): <b>{failed} ta</b>"
+    )
+
+
+# --- 2. G'oliblarni aniqlash ---
+@router.callback_query(F.data == "admin_pick_winners")
+async def cb_admin_pick_winners(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+
+    users_cnt, _ = get_stats()
+    if users_cnt == 0:
+        await callback.answer("Bazada qatnashchilar yo'q!", show_alert=True)
+        return
+
+    await state.set_state(AdminStates.waiting_winner_count)
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_text(
+            "🏆 <b>G'OLIBLARNI ANIQLASH</b>\n\n"
+            f"Bazada <b>{users_cnt} nafar</b> ishtirokchi bor.\n"
+            "Nechta tasodifiy (Random) g'olib aniqlaylik? Raqam kiriting (masalan: <code>3</code>):",
+            reply_markup=cancel_inline_keyboard(),
+        )
+
+
+@router.message(AdminStates.waiting_winner_count)
+async def process_winner_count(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id != ADMIN_ID:
+        return
+
+    text = (message.text or "").strip()
+    if not text.isdigit() or int(text) <= 0:
+        await message.answer(
+            "❗️ Iltimos, 0 dan katta butun son kiriting (masalan: <code>3</code>):",
+            reply_markup=cancel_inline_keyboard(),
+        )
+        return
+
+    count = int(text)
+    await state.clear()
+    winners = draw_random_winners(count)
+
+    if not winners:
+        await message.answer("📭 G'olib tanlash uchun biletlar topilmadi.")
+        return
+
+    lines = ["🏆 <b>TANLOV G'OLIBLARI ANIQLANDI!</b>\n"]
+    for idx, w in enumerate(winners, start=1):
+        uname = f"@{w['username']}" if w["username"] else "username yo'q"
+        name = html.escape(w["full_name"])
+        lines.append(
+            f"{idx}. <b>{name}</b> ({uname})\n"
+            f"   🆔 ID: <code>{w['user_id']}</code> | 🎟 Bilet: <b>#{w['ticket_id']}</b>"
+        )
+
+    if len(winners) < count:
+        lines.append(
+            f"\nℹ️ Bazada jami {len(winners)} nafar noyob qatnashchi bo'lgani uchun barchasi tanlandi."
+        )
+
+    await message.answer("\n".join(lines), reply_markup=admin_panel_keyboard())
+
+
+# --- 3. Tanlovni qayta boshlash (Bazani tozalash) ---
+@router.callback_query(F.data == "admin_reset_confirm")
+async def cb_admin_reset_confirm(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_text(
+            "⚠️ <b>DIQQAT!</b>\n\n"
+            "Haqiqatan ham barcha ishtirokchilar, biletlar va referal ma'lumotlarini "
+            "tozalab, tanlovni noldan boshlamoqchimisiz?\n"
+            "<i>Bu amalni ortga qaytarib bo'lmaydi!</i>",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text="✅ Ha, hammasini tozalash",
+                            callback_data="admin_reset_execute",
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            text="❌ Yo'q, bekor qilish",
+                            callback_data="admin_cancel",
+                        )
+                    ],
+                ]
+            ),
+        )
+
+
+@router.callback_query(F.data == "admin_reset_execute")
+async def cb_admin_reset_execute(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    reset_giveaway_db()
+    await callback.answer("Baza tozalandi!", show_alert=True)
+    if callback.message:
+        await callback.message.edit_text(
+            "🔄 <b>Tanlov bazasi to'liq tozalandi!</b>\n"
+            "Endi yangi tanlovni noldan boshlashingiz mumkin.",
+            reply_markup=admin_panel_keyboard(),
+        )
+
+
+# ==============================================================================
+# 🏁 BOTNI ISHGA TUSHIRISH
+# ==============================================================================
+async def main() -> None:
+    init_db()
+    bot = Bot(
+        token=BOT_TOKEN,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    dp = Dispatcher(storage=MemoryStorage())
+    dp.include_router(router)
+
+    logger.info("Bot ishga tushmoqda...")
+    await bot.delete_webhook(drop_pending_updates=True)
+    await dp.start_polling(bot)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
