@@ -433,7 +433,12 @@ def share_referral_keyboard(ref_link: str) -> InlineKeyboardMarkup:
     from urllib.parse import quote
 
     share_text = quote(
-        "🎁 Zo'r tanlovda qatnashing! Kanallarga obuna bo'ling va sovrinlar yutib oling:"
+        "🔥 KATTA GIVEAWAY! Telegram NFT Gift va Stars o‘ynalmoqda!\n\n"
+        "🥇 1-o‘rin: Eksklyuziv NFT Gift 💎 (LibertyFigure)\n"
+        "🥈 2-o‘rin: 150 Telegram Stars ⭐️\n"
+        "🥉 3-o‘rin: 100 Telegram Stars ⭐️\n\n"
+        "⏰ G‘oliblar 31-dekabr soat 10:00 da aniqlanadi!\n"
+        "👇 Hoziroq bepul ro‘yxatdan o‘tib, omadingizni sinab ko‘ring:"
     )
     share_url = f"https://t.me/share/url?url={quote(ref_link)}&text={share_text}"
     return InlineKeyboardMarkup(
@@ -445,6 +450,36 @@ def share_referral_keyboard(ref_link: str) -> InlineKeyboardMarkup:
                 )
             ]
         ]
+    )
+
+
+def forward_invite_keyboard(ref_link: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🎁 Tanlovda qatnashish",
+                    url=ref_link,
+                )
+            ]
+        ]
+    )
+
+
+async def send_forwardable_invite(bot: Bot, chat_id: int, ref_link: str) -> None:
+    await bot.send_message(
+        chat_id=chat_id,
+        text=(
+            "🔥 <b>KATTA GIVEAWAY! NFT GIFT VA STARS O‘YNALMOQDA!</b> 🎁💎\n\n"
+            "🏆 <b>Sovrinlar:</b>\n"
+            "🥇 1-o‘rin: Eksklyuziv NFT Gift 💎 "
+            "(<a href='https://t.me/nft/LibertyFigure-82798'>LibertyFigure</a>)\n"
+            "🥈 2-o‘rin: 150 Telegram Stars ⭐️\n"
+            "🥉 3-o‘rin: 100 Telegram Stars ⭐️\n\n"
+            "⏰ <b>31-dekabr soat 10:00</b> da g‘oliblar aniqlanadi!\n"
+            "👇 Pastdagi tugmani bosib hoziroq qatnashing!"
+        ),
+        reply_markup=forward_invite_keyboard(ref_link),
     )
 
 
@@ -476,10 +511,12 @@ async def complete_registration(
                 f"havolangizni <b>2 ta do'stingizga yuboring</b>!\n"
                 f"Ular ham kanallarga obuna bo'lib, o'z navbatida 2 ta do'stiga yuborishi kerak.\n\n"
                 f"📊 Taklif qilingan do'stlar: <b>0 / 2</b>\n"
-                f"🔗 <b>Shaxsiy havolangiz:</b>\n<code>{ref_link}</code>"
+                f"🔗 <b>Shaxsiy havolangiz:</b>\n<code>{ref_link}</code>\n\n"
+                f"💡 <i>«📤 Do'stlarga yuborish» tugmasini bosing yoki pastdagi tayyor taklif xabarini do'stlaringizga forward qiling!</i>"
             ),
             reply_markup=share_referral_keyboard(ref_link),
         )
+        await send_forwardable_invite(bot, chat_id, ref_link)
         await bot.send_message(
             chat_id=chat_id,
             text="👇 Asosiy menyu:",
