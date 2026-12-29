@@ -84,10 +84,17 @@ def init_db() -> None:
                 username TEXT,
                 full_name TEXT NOT NULL,
                 referred_by INTEGER,
-                joined_at TEXT NOT NULL
+                joined_at TEXT NOT NULL,
+                last_reminded_at TEXT
             )
             """
         )
+        cols = [
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(users)").fetchall()
+        ]
+        if "last_reminded_at" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN last_reminded_at TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS tickets (
@@ -226,11 +233,52 @@ def get_user_tickets_and_refs(user_id: int) -> tuple[list[int], int]:
         return [int(r["id"]) for r in rows], int(ref_row["cnt"])
 
 
-def get_stats() -> tuple[int, int]:
+def get_stats() -> tuple[int, int, int]:
     with get_conn() as conn:
         users_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
+        qualified_cnt = conn.execute(
+            "SELECT COUNT(DISTINCT user_id) AS cnt FROM tickets"
+        ).fetchone()["cnt"]
         tickets_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM tickets").fetchone()["cnt"]
-        return int(users_cnt), int(tickets_cnt)
+        return int(users_cnt), int(qualified_cnt), int(tickets_cnt)
+
+
+def get_users_needing_reminder() -> list[dict]:
+    """
+    2 ta do'stini hali taklif qilmagan va oxirgi eslatmadan (yoki kirganidan) beri
+    kamida 5 soat o'tgan foydalanuvchilarni qaytaradi.
+    """
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT u.user_id, u.full_name, u.joined_at, u.last_reminded_at,
+                   (SELECT COUNT(*) FROM users r WHERE r.referred_by = u.user_id) AS ref_count
+            FROM users u
+            WHERE (SELECT COUNT(*) FROM users r WHERE r.referred_by = u.user_id) < 2
+            """
+        ).fetchall()
+
+    now = datetime.now()
+    due: list[dict] = []
+    for r in rows:
+        ref_time_str = r["last_reminded_at"] or r["joined_at"]
+        try:
+            ref_time = datetime.fromisoformat(ref_time_str)
+        except ValueError:
+            continue
+        if (now - ref_time).total_seconds() >= 5 * 3600:
+            due.append(dict(r))
+    return due
+
+
+def mark_user_reminded(user_id: int) -> None:
+    now = datetime.now().isoformat(timespec="seconds")
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE users SET last_reminded_at = ? WHERE user_id = ?",
+            (now, user_id),
+        )
+        conn.commit()
 
 
 def get_all_participants() -> list[dict]:
@@ -265,6 +313,7 @@ def draw_random_winners(count: int) -> list[dict]:
             SELECT t.id AS ticket_id, u.user_id, u.username, u.full_name
             FROM tickets t
             JOIN users u ON u.user_id = t.user_id
+            WHERE (SELECT COUNT(*) FROM users r WHERE r.referred_by = u.user_id) >= 2
             """
         ).fetchall()
 
@@ -741,11 +790,12 @@ async def menu_contest_info(message: Message) -> None:
 
 @router.message(F.text == "📊 Statistika")
 async def menu_stats(message: Message) -> None:
-    users_cnt, tickets_cnt = get_stats()
+    users_cnt, qualified_cnt, tickets_cnt = get_stats()
     await message.answer(
         "📊 <b>TANLOV STATISTIKASI</b>\n\n"
-        f"👥 Jami qatnashchilar: <b>{users_cnt} nafar</b>\n"
-        f"🎟 Jami tarqatilgan biletlar: <b>{tickets_cnt} ta</b>\n\n"
+        f"👤 Botga kirganlar: <b>{users_cnt} nafar</b>\n"
+        f"✅ Tanlov ishtirokchilari (2+ do'st): <b>{qualified_cnt} nafar</b>\n"
+        f"🎟 Jami biletlar: <b>{tickets_cnt} ta</b>\n\n"
         "🔥 Siz ham do'stlaringizni taklif qilib, imkoniyatingizni oshiring!"
     )
 
@@ -759,10 +809,11 @@ async def open_admin_panel(message: Message, state: FSMContext) -> None:
     if not message.from_user or message.from_user.id != ADMIN_ID:
         return
     await state.clear()
-    users_cnt, tickets_cnt = get_stats()
+    users_cnt, qualified_cnt, tickets_cnt = get_stats()
     await message.answer(
         "👑 <b>ADMIN PANEL</b>\n\n"
-        f"👥 Qatnashchilar: <b>{users_cnt}</b>\n"
+        f"👤 Botga kirganlar: <b>{users_cnt}</b>\n"
+        f"✅ Tanlov ishtirokchilari (2+ do'st): <b>{qualified_cnt}</b>\n"
         f"🎟 Biletlar: <b>{tickets_cnt}</b>\n\n"
         "Kerakli amalni tanlang:",
         reply_markup=admin_panel_keyboard(),
@@ -869,9 +920,9 @@ async def cb_admin_pick_winners(callback: CallbackQuery, state: FSMContext) -> N
         await callback.answer("Ruxsat yo'q!", show_alert=True)
         return
 
-    users_cnt, _ = get_stats()
-    if users_cnt == 0:
-        await callback.answer("Bazada qatnashchilar yo'q!", show_alert=True)
+    _, qualified_cnt, _ = get_stats()
+    if qualified_cnt == 0:
+        await callback.answer("Hali shartni bajargan (2+ do'st) qatnashchilar yo'q!", show_alert=True)
         return
 
     await state.set_state(AdminStates.waiting_winner_count)
@@ -879,7 +930,7 @@ async def cb_admin_pick_winners(callback: CallbackQuery, state: FSMContext) -> N
     if callback.message:
         await callback.message.edit_text(
             "🏆 <b>G'OLIBLARNI ANIQLASH</b>\n\n"
-            f"Bazada <b>{users_cnt} nafar</b> ishtirokchi bor.\n"
+            f"Bazada shartni bajargan <b>{qualified_cnt} nafar</b> ishtirokchi bor.\n"
             "Nechta tasodifiy (Random) g'olib aniqlaylik? Raqam kiriting (masalan: <code>3</code>):",
             reply_markup=cancel_inline_keyboard(),
         )
@@ -971,6 +1022,44 @@ async def cb_admin_reset_execute(callback: CallbackQuery) -> None:
 
 
 # ==============================================================================
+# ⏰ HAR 5 SOATDA ESLATMA YUBORISH
+# ==============================================================================
+async def reminder_loop(bot: Bot) -> None:
+    bot_info = await bot.get_me()
+    while True:
+        try:
+            due_users = get_users_needing_reminder()
+            for u in due_users:
+                uid = u["user_id"]
+                refs = u["ref_count"]
+                qoldi = max(0, 2 - refs)
+                ref_link = f"https://t.me/{bot_info.username}?start={uid}"
+                try:
+                    await bot.send_message(
+                        chat_id=uid,
+                        text=(
+                            f"⏰ <b>Eslatma, {html.escape(u['full_name'])}!</b>\n\n"
+                            f"Siz hali tanlov shartini to'liq bajarmadingiz "
+                            f"(<b>{refs} / 2</b> do'st taklif qilingan).\n"
+                            f"❗️ <b>2 ta do'st taklif qilmaguningizcha tanlovga kiritilmaysiz.</b>\n\n"
+                            f"🎟 Bilet olish va tanlovda qatnashish uchun yana <b>{qoldi} ta do'stingizga</b> "
+                            f"shaxsiy havolangizni yuboring:\n\n"
+                            f"🔗 <code>{ref_link}</code>"
+                        ),
+                        reply_markup=share_referral_keyboard(ref_link),
+                    )
+                except Exception as e:
+                    logger.warning("Eslatma yuborilmadi (%s): %s", uid, e)
+                finally:
+                    mark_user_reminded(uid)
+                await asyncio.sleep(0.05)
+        except Exception as e:
+            logger.error("Reminder loop xatosi: %s", e)
+
+        await asyncio.sleep(300)
+
+
+# ==============================================================================
 # 🏁 BOTNI ISHGA TUSHIRISH
 # ==============================================================================
 async def main() -> None:
@@ -984,7 +1073,11 @@ async def main() -> None:
 
     logger.info("Bot ishga tushmoqda...")
     await bot.delete_webhook(drop_pending_updates=True)
-    await dp.start_polling(bot)
+    reminder_task = asyncio.create_task(reminder_loop(bot))
+    try:
+        await dp.start_polling(bot)
+    finally:
+        reminder_task.cancel()
 
 
 if __name__ == "__main__":
