@@ -231,6 +231,21 @@ def get_stats() -> tuple[int, int]:
         return int(users_cnt), int(tickets_cnt)
 
 
+def get_all_participants() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT u.user_id, u.username, u.full_name, u.joined_at,
+                   COUNT(t.id) AS ticket_count
+            FROM users u
+            LEFT JOIN tickets t ON t.user_id = u.user_id
+            GROUP BY u.user_id
+            ORDER BY u.joined_at ASC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 def get_all_user_ids() -> list[int]:
     with get_conn() as conn:
         rows = conn.execute("SELECT user_id FROM users").fetchall()
@@ -340,6 +355,7 @@ def subscribe_keyboard() -> InlineKeyboardMarkup:
 # ==============================================================================
 def main_menu_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     keyboard = [
+        [KeyboardButton(text="🎁 Tanlovda qatnashish")],
         [KeyboardButton(text="🎟 Mening biletlarim")],
         [
             KeyboardButton(text="🎁 Tanlov shartlari va sovrinlar"),
@@ -351,9 +367,28 @@ def main_menu_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)
 
 
+def start_participate_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🎁 Tanlovda qatnashish",
+                    callback_data="start_participate",
+                )
+            ]
+        ]
+    )
+
+
 def admin_panel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="👥 Qatnashchilar ro'yxati",
+                    callback_data="admin_participants",
+                )
+            ],
             [
                 InlineKeyboardButton(
                     text="📢 Xabar yuborish (Rassilka)",
@@ -513,7 +548,7 @@ async def complete_registration(
 # 👤 FOYDALANUVCHI HANDLERLARI
 # ==============================================================================
 @router.message(CommandStart())
-async def cmd_start(message: Message, command: CommandObject, bot: Bot) -> None:
+async def cmd_start(message: Message, command: CommandObject) -> None:
     user = message.from_user
     if not user:
         return
@@ -521,17 +556,66 @@ async def cmd_start(message: Message, command: CommandObject, bot: Bot) -> None:
     if command.args and command.args.isdigit():
         save_pending_referral(user.id, int(command.args))
 
-    subscribed = await is_user_subscribed(bot, user.id)
+    await message.answer(
+        f"👋 <b>Assalomu alaykum, {html.escape(user.full_name)}!</b>\n\n"
+        "🔥 <b>Telegram NFT Gift va Stars Giveaway</b> botiga xush kelibsiz!\n\n"
+        "Tanlovda ishtirok etish uchun quyidagi <b>«🎁 Tanlovda qatnashish»</b> tugmasini bosing 👇",
+        reply_markup=start_participate_keyboard(),
+    )
+    await message.answer(
+        "📱 Asosiy menyu:",
+        reply_markup=main_menu_keyboard(user.id),
+    )
+
+
+async def handle_participate(
+    bot: Bot,
+    user_id: int,
+    username: Optional[str],
+    full_name: str,
+    chat_id: int,
+) -> None:
+    subscribed = await is_user_subscribed(bot, user_id)
     if not subscribed:
-        await message.answer(
-            "👋 <b>Assalomu alaykum! Tanlov botimizga xush kelibsiz!</b>\n\n"
-            "🎁 Tanlovda ishtirok etish va 🎟 bilet olish uchun quyidagi "
-            "<b>2 ta kanalga obuna bo'ling</b>, so'ngra <b>«✅ Obunani tekshirish»</b> tugmasini bosing:",
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                "📌 <b>1-qadam: Kanallarga obuna bo'ling</b>\n\n"
+                "Tanlovda qatnashish uchun quyidagi <b>2 ta kanalga obuna bo'ling</b>, "
+                "so'ngra <b>«✅ Obunani tekshirish»</b> tugmasini bosing:"
+            ),
             reply_markup=subscribe_keyboard(),
         )
         return
 
     await complete_registration(
+        bot=bot,
+        user_id=user_id,
+        username=username,
+        full_name=full_name,
+        chat_id=chat_id,
+    )
+
+
+@router.callback_query(F.data == "start_participate")
+async def cb_start_participate(callback: CallbackQuery, bot: Bot) -> None:
+    user = callback.from_user
+    await callback.answer()
+    await handle_participate(
+        bot=bot,
+        user_id=user.id,
+        username=user.username,
+        full_name=user.full_name,
+        chat_id=user.id,
+    )
+
+
+@router.message(F.text == "🎁 Tanlovda qatnashish")
+async def menu_participate(message: Message, bot: Bot) -> None:
+    user = message.from_user
+    if not user:
+        return
+    await handle_participate(
         bot=bot,
         user_id=user.id,
         username=user.username,
@@ -658,6 +742,33 @@ async def cb_admin_cancel(callback: CallbackQuery, state: FSMContext) -> None:
             "❌ Amal bekor qilindi.\n\n👑 <b>ADMIN PANEL</b>",
             reply_markup=admin_panel_keyboard(),
         )
+
+
+# --- 0. Qatnashchilar ro'yxati ---
+@router.callback_query(F.data == "admin_participants")
+async def cb_admin_participants(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await callback.answer()
+    participants = get_all_participants()
+    if not participants:
+        if callback.message:
+            await callback.message.answer("📭 Hali ro'yxatdan o'tgan qatnashchilar yo'q.")
+        return
+
+    chunk_size = 30
+    for start in range(0, len(participants), chunk_size):
+        chunk = participants[start : start + chunk_size]
+        lines = [f"👥 <b>QATNASHCHILAR RO'YXATI ({start + 1}–{start + len(chunk)} / {len(participants)}):</b>\n"]
+        for idx, p in enumerate(chunk, start=start + 1):
+            name = html.escape(p["full_name"])
+            uname = f"@{p['username']}" if p["username"] else "username yo'q"
+            lines.append(
+                f"{idx}. <b>{name}</b> ({uname}) — 🆔 <code>{p['user_id']}</code> | 🎟 {p['ticket_count']} ta"
+            )
+        if callback.message:
+            await callback.message.answer("\n".join(lines))
 
 
 # --- 1. Rassilka (Broadcast) ---
