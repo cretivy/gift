@@ -185,6 +185,21 @@ def init_db() -> None:
                     "INSERT INTO gift_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
                     ("restored_initial_6", "1"),
                 )
+            if not _fetchone(conn, "SELECT 1 FROM gift_meta WHERE key = ?", ("restored_log_139",)):
+                _execute(
+                    conn,
+                    """
+                    INSERT INTO gift_users (user_id, username, full_name, referred_by, joined_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (user_id) DO NOTHING
+                    """,
+                    (9051815243, "log_139", "log", None, "2026-12-29T23:34:00"),
+                )
+                _execute(
+                    conn,
+                    "INSERT INTO gift_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                    ("restored_log_139", "1"),
+                )
         else:
             _execute(conn, "PRAGMA journal_mode=WAL;")
             _execute(
