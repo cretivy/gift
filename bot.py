@@ -381,6 +381,38 @@ def get_stats() -> tuple[int, int, int]:
         return int(users_cnt), int(qualified_cnt), int(tickets_cnt)
 
 
+def get_pending_reminder_status() -> list[dict]:
+    """
+    2 ta do'stini hali taklif qilmagan barcha foydalanuvchilarni va
+    navbatdagi 5 soatlik eslatmagacha qolgan soniyalarni qaytaradi.
+    """
+    with get_conn() as conn:
+        rows = _fetchall(
+            conn,
+            """
+            SELECT u.user_id, u.username, u.full_name, u.joined_at, u.last_reminded_at,
+                   (SELECT COUNT(*) FROM gift_users r WHERE r.referred_by = u.user_id) AS ref_count
+            FROM gift_users u
+            WHERE (SELECT COUNT(*) FROM gift_users r WHERE r.referred_by = u.user_id) < 2
+            ORDER BY u.joined_at ASC
+            """,
+        )
+
+    now = datetime.now()
+    result: list[dict] = []
+    for r in rows:
+        ref_time_str = r["last_reminded_at"] or r["joined_at"]
+        try:
+            ref_time = datetime.fromisoformat(ref_time_str)
+            elapsed = (now - ref_time).total_seconds()
+            remaining = max(0, int(5 * 3600 - elapsed))
+        except ValueError:
+            remaining = 0
+        r["remaining_seconds"] = remaining
+        result.append(r)
+    return result
+
+
 def get_users_needing_reminder() -> list[dict]:
     """
     2 ta do'stini hali taklif qilmagan va oxirgi eslatmadan (yoki kirganidan) beri
@@ -582,6 +614,12 @@ def admin_panel_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(
                     text="👥 Qatnashchilar ro'yxati",
                     callback_data="admin_participants",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⏰ Eslatma kutayotganlar",
+                    callback_data="admin_reminders",
                 )
             ],
             [
@@ -1003,6 +1041,57 @@ async def cb_admin_participants(callback: CallbackQuery) -> None:
             )
         if callback.message:
             await callback.message.answer("\n".join(lines))
+
+
+# --- 0.5. Eslatma kutayotganlar (teskari sanoq) ---
+def _format_countdown(seconds: int) -> str:
+    if seconds <= 0:
+        return "🔔 Hozir yuboriladi (navbatda)"
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    return f"⏳ {hours:02d} soat {minutes:02d} daq {secs:02d} son qoldi"
+
+
+@router.callback_query(F.data == "admin_reminders")
+async def cb_admin_reminders(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await callback.answer()
+    pending = get_pending_reminder_status()
+    if not pending:
+        if callback.message:
+            await callback.message.answer(
+                "🎉 Barcha ro'yxatdan o'tganlar 2 ta do'stini taklif qilib bo'lgan!"
+            )
+        return
+
+    refresh_kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🔄 Yangilash", callback_data="admin_reminders")]
+        ]
+    )
+
+    chunk_size = 25
+    for start in range(0, len(pending), chunk_size):
+        chunk = pending[start : start + chunk_size]
+        lines = [
+            f"⏰ <b>2 TA DO'STINI CHAQIRMAGANLAR ({start + 1}–{start + len(chunk)} / {len(pending)} nafar):</b>\n"
+        ]
+        for idx, p in enumerate(chunk, start=start + 1):
+            name = html.escape(p["full_name"])
+            uname = f"@{p['username']}" if p["username"] else "username yo'q"
+            countdown = _format_countdown(p["remaining_seconds"])
+            lines.append(
+                f"{idx}. <b>{name}</b> ({uname}) — {p['ref_count']}/2\n"
+                f"   {countdown}"
+            )
+        is_last = start + chunk_size >= len(pending)
+        if callback.message:
+            await callback.message.answer(
+                "\n".join(lines),
+                reply_markup=refresh_kb if is_last else None,
+            )
 
 
 # --- 1. Rassilka (Broadcast) ---
