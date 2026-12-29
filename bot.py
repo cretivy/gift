@@ -146,6 +146,45 @@ def init_db() -> None:
                 )
                 """,
             )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT
+                )
+                """,
+            )
+            if not _fetchone(conn, "SELECT 1 FROM gift_meta WHERE key = ?", ("restored_initial_6",)):
+                seed_now = "2026-12-29T23:00:00"
+                seed_users = [
+                    (8581252363, "setdrgxhfgjvkbnk", "Akobir Abdullayev", None),
+                    (7482955966, "turaboew", "Temur", None),
+                    (9294550400, "Mr_turaboyew", "🌌", 7482955966),
+                    (9201463789, "turaboeva_k", "🪽", 7482955966),
+                    (5021541734, "abdullayevakobir1", "Akobir", None),
+                    (6321494668, "Bukhoriddinov", "𝙈𝙪𝙝𝙖𝙢𝙢𝙖𝙙 𝘽𝙪𝙭𝙤𝙧𝙞𝙙𝙙𝙞𝙣𝙤𝙫", None),
+                ]
+                for uid, uname, fname, ref in seed_users:
+                    _execute(
+                        conn,
+                        """
+                        INSERT INTO gift_users (user_id, username, full_name, referred_by, joined_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT (user_id) DO NOTHING
+                        """,
+                        (uid, uname, fname, ref, seed_now),
+                    )
+                t_row = _fetchone(
+                    conn, "SELECT COUNT(*) AS cnt FROM gift_tickets WHERE user_id = ?", (7482955966,)
+                )
+                if t_row and int(t_row["cnt"]) == 0:
+                    _insert_ticket(conn, 7482955966, seed_now)
+                _execute(
+                    conn,
+                    "INSERT INTO gift_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                    ("restored_initial_6", "1"),
+                )
         else:
             _execute(conn, "PRAGMA journal_mode=WAL;")
             _execute(
