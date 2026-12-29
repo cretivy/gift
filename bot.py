@@ -5,7 +5,13 @@ import os
 import random
 import sqlite3
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
+
+try:
+    import psycopg2
+    import psycopg2.extras
+except ImportError:
+    psycopg2 = None
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -38,6 +44,7 @@ KANAL_1_LINK = os.getenv("KANAL_1_LINK", "")
 KANAL_2_LINK = os.getenv("KANAL_2_LINK", "")
 
 DB_PATH = os.getenv("DB_PATH", "giveaway.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "")
 
 # Tanlov shartlari va sovrinlar matni (xohishingizga ko'ra tahrirlang)
 CONTEST_INFO_TEXT = (
@@ -66,53 +73,120 @@ router = Router()
 
 
 # ==============================================================================
-# 🗄 MA'LUMOTLAR BAZASI (SQLite)
+# 🗄 MA'LUMOTLAR BAZASI (PostgreSQL yoki SQLite)
 # ==============================================================================
-def get_conn() -> sqlite3.Connection:
+USE_PG = bool(DATABASE_URL and psycopg2 is not None)
+
+
+def get_conn() -> Any:
+    if USE_PG:
+        return psycopg2.connect(
+            DATABASE_URL,
+            cursor_factory=psycopg2.extras.RealDictCursor,
+        )
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
+def _q(sql: str) -> str:
+    return sql.replace("?", "%s") if USE_PG else sql
+
+
+def _fetchone(conn: Any, sql: str, params: tuple = ()) -> Optional[dict]:
+    cur = conn.cursor()
+    cur.execute(_q(sql), params)
+    row = cur.fetchone()
+    return dict(row) if row is not None else None
+
+
+def _fetchall(conn: Any, sql: str, params: tuple = ()) -> list[dict]:
+    cur = conn.cursor()
+    cur.execute(_q(sql), params)
+    return [dict(r) for r in cur.fetchall()]
+
+
+def _execute(conn: Any, sql: str, params: tuple = ()) -> None:
+    cur = conn.cursor()
+    cur.execute(_q(sql), params)
+
+
 def init_db() -> None:
     with get_conn() as conn:
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                user_id INTEGER PRIMARY KEY,
-                username TEXT,
-                full_name TEXT NOT NULL,
-                referred_by INTEGER,
-                joined_at TEXT NOT NULL,
-                last_reminded_at TEXT
+        if USE_PG:
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_users (
+                    user_id BIGINT PRIMARY KEY,
+                    username TEXT,
+                    full_name TEXT NOT NULL,
+                    referred_by BIGINT,
+                    joined_at TEXT NOT NULL,
+                    last_reminded_at TEXT
+                )
+                """,
             )
-            """
-        )
-        cols = [
-            r["name"]
-            for r in conn.execute("PRAGMA table_info(users)").fetchall()
-        ]
-        if "last_reminded_at" not in cols:
-            conn.execute("ALTER TABLE users ADD COLUMN last_reminded_at TEXT")
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS tickets (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_tickets (
+                    id SERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL REFERENCES gift_users(user_id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL
+                )
+                """,
             )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS pending_referrals (
-                user_id INTEGER PRIMARY KEY,
-                referrer_id INTEGER NOT NULL
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_pending_referrals (
+                    user_id BIGINT PRIMARY KEY,
+                    referrer_id BIGINT NOT NULL
+                )
+                """,
             )
-            """
-        )
+        else:
+            _execute(conn, "PRAGMA journal_mode=WAL;")
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_users (
+                    user_id INTEGER PRIMARY KEY,
+                    username TEXT,
+                    full_name TEXT NOT NULL,
+                    referred_by INTEGER,
+                    joined_at TEXT NOT NULL,
+                    last_reminded_at TEXT
+                )
+                """,
+            )
+            cols = [
+                r["name"]
+                for r in _fetchall(conn, "PRAGMA table_info(gift_users)")
+            ]
+            if "last_reminded_at" not in cols:
+                _execute(conn, "ALTER TABLE gift_users ADD COLUMN last_reminded_at TEXT")
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_tickets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES gift_users(user_id) ON DELETE CASCADE
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_pending_referrals (
+                    user_id INTEGER PRIMARY KEY,
+                    referrer_id INTEGER NOT NULL
+                )
+                """,
+            )
         conn.commit()
 
 
@@ -120,14 +194,12 @@ def save_pending_referral(user_id: int, referrer_id: int) -> None:
     if user_id == referrer_id:
         return
     with get_conn() as conn:
-        existing_user = conn.execute(
-            "SELECT 1 FROM users WHERE user_id = ?", (user_id,)
-        ).fetchone()
-        if existing_user:
+        if _fetchone(conn, "SELECT 1 FROM gift_users WHERE user_id = ?", (user_id,)):
             return
-        conn.execute(
+        _execute(
+            conn,
             """
-            INSERT INTO pending_referrals (user_id, referrer_id)
+            INSERT INTO gift_pending_referrals (user_id, referrer_id)
             VALUES (?, ?)
             ON CONFLICT(user_id) DO NOTHING
             """,
@@ -138,13 +210,15 @@ def save_pending_referral(user_id: int, referrer_id: int) -> None:
 
 def pop_pending_referral(user_id: int) -> Optional[int]:
     with get_conn() as conn:
-        row = conn.execute(
-            "SELECT referrer_id FROM pending_referrals WHERE user_id = ?",
+        row = _fetchone(
+            conn,
+            "SELECT referrer_id FROM gift_pending_referrals WHERE user_id = ?",
             (user_id,),
-        ).fetchone()
+        )
         if row:
-            conn.execute(
-                "DELETE FROM pending_referrals WHERE user_id = ?",
+            _execute(
+                conn,
+                "DELETE FROM gift_pending_referrals WHERE user_id = ?",
                 (user_id,),
             )
             conn.commit()
@@ -152,11 +226,24 @@ def pop_pending_referral(user_id: int) -> Optional[int]:
     return None
 
 
-def get_user(user_id: int) -> Optional[sqlite3.Row]:
+def get_user(user_id: int) -> Optional[dict]:
     with get_conn() as conn:
-        return conn.execute(
-            "SELECT * FROM users WHERE user_id = ?", (user_id,)
-        ).fetchone()
+        return _fetchone(conn, "SELECT * FROM gift_users WHERE user_id = ?", (user_id,))
+
+
+def _insert_ticket(conn: Any, user_id: int, created_at: str) -> int:
+    cur = conn.cursor()
+    if USE_PG:
+        cur.execute(
+            "INSERT INTO gift_tickets (user_id, created_at) VALUES (%s, %s) RETURNING id",
+            (user_id, created_at),
+        )
+        return int(cur.fetchone()["id"])
+    cur.execute(
+        "INSERT INTO gift_tickets (user_id, created_at) VALUES (?, ?)",
+        (user_id, created_at),
+    )
+    return int(cur.lastrowid)
 
 
 def register_user_and_process_referral(
@@ -172,13 +259,14 @@ def register_user_and_process_referral(
     """
     now = datetime.now().isoformat(timespec="seconds")
     with get_conn() as conn:
-        existing = conn.execute(
-            "SELECT user_id FROM users WHERE user_id = ?", (user_id,)
-        ).fetchone()
+        existing = _fetchone(
+            conn, "SELECT user_id FROM gift_users WHERE user_id = ?", (user_id,)
+        )
 
         if existing:
-            conn.execute(
-                "UPDATE users SET username = ?, full_name = ? WHERE user_id = ?",
+            _execute(
+                conn,
+                "UPDATE gift_users SET username = ?, full_name = ? WHERE user_id = ?",
                 (username, full_name, user_id),
             )
             conn.commit()
@@ -186,15 +274,13 @@ def register_user_and_process_referral(
 
         valid_referrer: Optional[int] = None
         if referrer_id and referrer_id != user_id:
-            ref_exists = conn.execute(
-                "SELECT 1 FROM users WHERE user_id = ?", (referrer_id,)
-            ).fetchone()
-            if ref_exists:
+            if _fetchone(conn, "SELECT 1 FROM gift_users WHERE user_id = ?", (referrer_id,)):
                 valid_referrer = referrer_id
 
-        conn.execute(
+        _execute(
+            conn,
             """
-            INSERT INTO users (user_id, username, full_name, referred_by, joined_at)
+            INSERT INTO gift_users (user_id, username, full_name, referred_by, joined_at)
             VALUES (?, ?, ?, ?, ?)
             """,
             (user_id, username, full_name, valid_referrer, now),
@@ -203,18 +289,14 @@ def register_user_and_process_referral(
         ref_count = 0
         awarded_ticket_id: Optional[int] = None
         if valid_referrer:
-            ref_count = int(
-                conn.execute(
-                    "SELECT COUNT(*) AS cnt FROM users WHERE referred_by = ?",
-                    (valid_referrer,),
-                ).fetchone()["cnt"]
+            row = _fetchone(
+                conn,
+                "SELECT COUNT(*) AS cnt FROM gift_users WHERE referred_by = ?",
+                (valid_referrer,),
             )
+            ref_count = int(row["cnt"]) if row else 0
             if ref_count >= 2:
-                cur = conn.execute(
-                    "INSERT INTO tickets (user_id, created_at) VALUES (?, ?)",
-                    (valid_referrer, now),
-                )
-                awarded_ticket_id = int(cur.lastrowid)
+                awarded_ticket_id = _insert_ticket(conn, valid_referrer, now)
 
         conn.commit()
         return True, valid_referrer, ref_count, awarded_ticket_id
@@ -222,24 +304,26 @@ def register_user_and_process_referral(
 
 def get_user_tickets_and_refs(user_id: int) -> tuple[list[int], int]:
     with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT id FROM tickets WHERE user_id = ? ORDER BY id ASC",
+        rows = _fetchall(
+            conn,
+            "SELECT id FROM gift_tickets WHERE user_id = ? ORDER BY id ASC",
             (user_id,),
-        ).fetchall()
-        ref_row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM users WHERE referred_by = ?",
+        )
+        ref_row = _fetchone(
+            conn,
+            "SELECT COUNT(*) AS cnt FROM gift_users WHERE referred_by = ?",
             (user_id,),
-        ).fetchone()
-        return [int(r["id"]) for r in rows], int(ref_row["cnt"])
+        )
+        return [int(r["id"]) for r in rows], int(ref_row["cnt"]) if ref_row else 0
 
 
 def get_stats() -> tuple[int, int, int]:
     with get_conn() as conn:
-        users_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
-        qualified_cnt = conn.execute(
-            "SELECT COUNT(DISTINCT user_id) AS cnt FROM tickets"
-        ).fetchone()["cnt"]
-        tickets_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM tickets").fetchone()["cnt"]
+        users_cnt = _fetchone(conn, "SELECT COUNT(*) AS cnt FROM gift_users")["cnt"]
+        qualified_cnt = _fetchone(
+            conn, "SELECT COUNT(DISTINCT user_id) AS cnt FROM gift_tickets"
+        )["cnt"]
+        tickets_cnt = _fetchone(conn, "SELECT COUNT(*) AS cnt FROM gift_tickets")["cnt"]
         return int(users_cnt), int(qualified_cnt), int(tickets_cnt)
 
 
@@ -249,14 +333,15 @@ def get_users_needing_reminder() -> list[dict]:
     kamida 5 soat o'tgan foydalanuvchilarni qaytaradi.
     """
     with get_conn() as conn:
-        rows = conn.execute(
+        rows = _fetchall(
+            conn,
             """
             SELECT u.user_id, u.full_name, u.joined_at, u.last_reminded_at,
-                   (SELECT COUNT(*) FROM users r WHERE r.referred_by = u.user_id) AS ref_count
-            FROM users u
-            WHERE (SELECT COUNT(*) FROM users r WHERE r.referred_by = u.user_id) < 2
-            """
-        ).fetchall()
+                   (SELECT COUNT(*) FROM gift_users r WHERE r.referred_by = u.user_id) AS ref_count
+            FROM gift_users u
+            WHERE (SELECT COUNT(*) FROM gift_users r WHERE r.referred_by = u.user_id) < 2
+            """,
+        )
 
     now = datetime.now()
     due: list[dict] = []
@@ -267,15 +352,16 @@ def get_users_needing_reminder() -> list[dict]:
         except ValueError:
             continue
         if (now - ref_time).total_seconds() >= 5 * 3600:
-            due.append(dict(r))
+            due.append(r)
     return due
 
 
 def mark_user_reminded(user_id: int) -> None:
     now = datetime.now().isoformat(timespec="seconds")
     with get_conn() as conn:
-        conn.execute(
-            "UPDATE users SET last_reminded_at = ? WHERE user_id = ?",
+        _execute(
+            conn,
+            "UPDATE gift_users SET last_reminded_at = ? WHERE user_id = ?",
             (now, user_id),
         )
         conn.commit()
@@ -283,22 +369,22 @@ def mark_user_reminded(user_id: int) -> None:
 
 def get_all_participants() -> list[dict]:
     with get_conn() as conn:
-        rows = conn.execute(
+        return _fetchall(
+            conn,
             """
             SELECT u.user_id, u.username, u.full_name, u.joined_at,
                    COUNT(t.id) AS ticket_count
-            FROM users u
-            LEFT JOIN tickets t ON t.user_id = u.user_id
-            GROUP BY u.user_id
+            FROM gift_users u
+            LEFT JOIN gift_tickets t ON t.user_id = u.user_id
+            GROUP BY u.user_id, u.username, u.full_name, u.joined_at
             ORDER BY u.joined_at ASC
-            """
-        ).fetchall()
-        return [dict(r) for r in rows]
+            """,
+        )
 
 
 def get_all_user_ids() -> list[int]:
     with get_conn() as conn:
-        rows = conn.execute("SELECT user_id FROM users").fetchall()
+        rows = _fetchall(conn, "SELECT user_id FROM gift_users")
         return [int(r["user_id"]) for r in rows]
 
 
@@ -308,19 +394,19 @@ def draw_random_winners(count: int) -> list[dict]:
     Biletlari ko'p foydalanuvchilarning yutish ehtimoli proporsional ravishda yuqori bo'ladi.
     """
     with get_conn() as conn:
-        rows = conn.execute(
+        ticket_pool = _fetchall(
+            conn,
             """
             SELECT t.id AS ticket_id, u.user_id, u.username, u.full_name
-            FROM tickets t
-            JOIN users u ON u.user_id = t.user_id
-            WHERE (SELECT COUNT(*) FROM users r WHERE r.referred_by = u.user_id) >= 2
-            """
-        ).fetchall()
+            FROM gift_tickets t
+            JOIN gift_users u ON u.user_id = t.user_id
+            WHERE (SELECT COUNT(*) FROM gift_users r WHERE r.referred_by = u.user_id) >= 2
+            """,
+        )
 
-    if not rows:
+    if not ticket_pool:
         return []
 
-    ticket_pool = [dict(r) for r in rows]
     random.shuffle(ticket_pool)
 
     winners: list[dict] = []
@@ -339,12 +425,16 @@ def draw_random_winners(count: int) -> list[dict]:
 
 def reset_giveaway_db() -> None:
     with get_conn() as conn:
-        conn.execute("DELETE FROM tickets")
-        conn.execute("DELETE FROM pending_referrals")
-        conn.execute("DELETE FROM users")
-        conn.execute(
-            "DELETE FROM sqlite_sequence WHERE name IN ('tickets', 'users', 'pending_referrals')"
-        )
+        _execute(conn, "DELETE FROM gift_tickets")
+        _execute(conn, "DELETE FROM gift_pending_referrals")
+        _execute(conn, "DELETE FROM gift_users")
+        if USE_PG:
+            _execute(conn, "ALTER SEQUENCE gift_tickets_id_seq RESTART WITH 1")
+        else:
+            _execute(
+                conn,
+                "DELETE FROM sqlite_sequence WHERE name IN ('gift_tickets', 'gift_users', 'gift_pending_referrals')",
+            )
         conn.commit()
 
 
