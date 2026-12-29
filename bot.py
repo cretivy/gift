@@ -44,9 +44,8 @@ CONTEST_INFO_TEXT = (
     "🎁 <b>TANLOV SHARTLARI VA SOVRINLAR</b>\n\n"
     "📌 <b>Ishtirok etish shartlari:</b>\n"
     "1. Ikkala homiy kanalimizga obuna bo'ling.\n"
-    "2. Botdan shaxsiy 🎟 bilet oling.\n"
-    "3. Do'stlaringizni shaxsiy referal havolangiz orqali taklif qiling — "
-    "har bir obuna bo'lgan do'stingiz uchun <b>+1 ta qo'shimcha bilet</b> olasiz!\n\n"
+    "2. Shaxsiy referal havolangizni <b>2 ta do'stingizga yuboring</b> — ular ham kanallarga obuna bo'lgach, sizga ilk 🎟 bilet beriladi!\n"
+    "3. Shundan keyin ham do'stlaringizni taklif qilsangiz, har bir yangi do'stingiz uchun <b>+1 ta qo'shimcha bilet</b> olasiz!\n\n"
     "🏆 <b>Sovrinlar:</b>\n"
     "🥇 1-o'rin — Maxsus sovrin\n"
     "🥈 2-o'rin — Maxsus sovrin\n"
@@ -151,15 +150,16 @@ def get_user(user_id: int) -> Optional[sqlite3.Row]:
         ).fetchone()
 
 
-def register_user_and_issue_ticket(
+def register_user_and_process_referral(
     user_id: int,
     username: Optional[str],
     full_name: str,
     referrer_id: Optional[int] = None,
-) -> tuple[bool, int, Optional[int]]:
+) -> tuple[bool, Optional[int], int, Optional[int]]:
     """
-    Foydalanuvchini bazaga qo'shadi va unga takrorlanmas bilet beradi.
-    Qaytaradi: (yangi_foydalanuvchimi, bilet_raqami, haqiqiy_referrer_id)
+    Foydalanuvchini bazaga qo'shadi.
+    Bilet faqat kamida 2 ta do'st taklif qilinganda beriladi (2-do'stda 1-bilet, 3+ do'stda +1 bilet).
+    Qaytaradi: (yangi_foydalanuvchimi, haqiqiy_referrer_id, referrer_jami_reflari, referrerga_berilgan_bilet_id)
     """
     now = datetime.now().isoformat(timespec="seconds")
     with get_conn() as conn:
@@ -172,12 +172,8 @@ def register_user_and_issue_ticket(
                 "UPDATE users SET username = ?, full_name = ? WHERE user_id = ?",
                 (username, full_name, user_id),
             )
-            first_ticket = conn.execute(
-                "SELECT id FROM tickets WHERE user_id = ? ORDER BY id ASC LIMIT 1",
-                (user_id,),
-            ).fetchone()
             conn.commit()
-            return False, int(first_ticket["id"]) if first_ticket else 0, None
+            return False, None, 0, None
 
         valid_referrer: Optional[int] = None
         if referrer_id and referrer_id != user_id:
@@ -194,20 +190,25 @@ def register_user_and_issue_ticket(
             """,
             (user_id, username, full_name, valid_referrer, now),
         )
-        cur = conn.execute(
-            "INSERT INTO tickets (user_id, created_at) VALUES (?, ?)",
-            (user_id, now),
-        )
-        new_ticket_id = int(cur.lastrowid)
 
+        ref_count = 0
+        awarded_ticket_id: Optional[int] = None
         if valid_referrer:
-            conn.execute(
-                "INSERT INTO tickets (user_id, created_at) VALUES (?, ?)",
-                (valid_referrer, now),
+            ref_count = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM users WHERE referred_by = ?",
+                    (valid_referrer,),
+                ).fetchone()["cnt"]
             )
+            if ref_count >= 2:
+                cur = conn.execute(
+                    "INSERT INTO tickets (user_id, created_at) VALUES (?, ?)",
+                    (valid_referrer, now),
+                )
+                awarded_ticket_id = int(cur.lastrowid)
 
         conn.commit()
-        return True, new_ticket_id, valid_referrer
+        return True, valid_referrer, ref_count, awarded_ticket_id
 
 
 def get_user_tickets_and_refs(user_id: int) -> tuple[list[int], int]:
@@ -391,6 +392,25 @@ class AdminStates(StatesGroup):
 # ==============================================================================
 # 🚀 YORDAMCHI FUNKSIYALAR
 # ==============================================================================
+def share_referral_keyboard(ref_link: str) -> InlineKeyboardMarkup:
+    from urllib.parse import quote
+
+    share_text = quote(
+        "🎁 Zo'r tanlovda qatnashing! Kanallarga obuna bo'ling va sovrinlar yutib oling:"
+    )
+    share_url = f"https://t.me/share/url?url={quote(ref_link)}&text={share_text}"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="📤 Do'stlarga yuborish",
+                    url=share_url,
+                )
+            ]
+        ]
+    )
+
+
 async def complete_registration(
     bot: Bot,
     user_id: int,
@@ -399,7 +419,7 @@ async def complete_registration(
     chat_id: int,
 ) -> None:
     referrer_id = pop_pending_referral(user_id)
-    is_new, ticket_id, valid_referrer = register_user_and_issue_ticket(
+    is_new, valid_referrer, ref_count, awarded_ticket_id = register_user_and_process_referral(
         user_id=user_id,
         username=username,
         full_name=full_name,
@@ -408,46 +428,85 @@ async def complete_registration(
 
     bot_info = await bot.get_me()
     ref_link = f"https://t.me/{bot_info.username}?start={user_id}"
+    tickets, my_refs = get_user_tickets_and_refs(user_id)
 
     if is_new:
         await bot.send_message(
             chat_id=chat_id,
             text=(
-                f"🎉 <b>Tabriklaymiz, {html.escape(full_name)}!</b>\n\n"
-                f"Siz tanlovda muvaffaqiyatli ro'yxatdan o'tdingiz!\n"
-                f"🎟 Sizning ilk ishtirokchi biletingiz: <b>#{ticket_id}</b>\n\n"
-                f"🔗 <b>Shaxsiy referal havolangiz:</b>\n"
-                f"<code>{ref_link}</code>\n\n"
-                f"Har bir taklif qilgan do'stingiz uchun sizga <b>+1 ta qo'shimcha bilet</b> beriladi!"
+                f"✅ <b>Kanallarga obuna tasdiqlandi, {html.escape(full_name)}!</b>\n\n"
+                f"🎟 Tanlovda ishtirok etish va bilet olish uchun quyidagi shaxsiy "
+                f"havolangizni <b>2 ta do'stingizga yuboring</b>!\n"
+                f"Ular ham kanallarga obuna bo'lib, o'z navbatida 2 ta do'stiga yuborishi kerak.\n\n"
+                f"📊 Taklif qilingan do'stlar: <b>0 / 2</b>\n"
+                f"🔗 <b>Shaxsiy havolangiz:</b>\n<code>{ref_link}</code>"
             ),
+            reply_markup=share_referral_keyboard(ref_link),
+        )
+        await bot.send_message(
+            chat_id=chat_id,
+            text="👇 Asosiy menyu:",
             reply_markup=main_menu_keyboard(user_id),
         )
+
         if valid_referrer:
             try:
                 ref_tickets, _ = get_user_tickets_and_refs(valid_referrer)
-                await bot.send_message(
-                    chat_id=valid_referrer,
-                    text=(
-                        "🥳 <b>Yangi referal!</b>\n\n"
-                        f"Sizning havolangiz orqali <b>{html.escape(full_name)}</b> tanlovga qo'shildi!\n"
-                        f"🎟 Sizga <b>+1 ta yangi bilet</b> berildi.\n"
-                        f"📊 Jami biletlaringiz soni: <b>{len(ref_tickets)} ta</b>"
-                    ),
-                )
+                if ref_count == 1:
+                    await bot.send_message(
+                        chat_id=valid_referrer,
+                        text=(
+                            "👏 <b>1-do'stingiz qo'shildi!</b>\n\n"
+                            f"<b>{html.escape(full_name)}</b> kanallarga obuna bo'ldi.\n"
+                            "📊 Holat: <b>1 / 2</b> — bilet olish uchun yana <b>1 ta do'stingizni</b> taklif qiling!"
+                        ),
+                    )
+                elif ref_count == 2 and awarded_ticket_id:
+                    await bot.send_message(
+                        chat_id=valid_referrer,
+                        text=(
+                            "🎉 <b>TABRIKLAYMIZ! 2/2 shart bajarildi!</b>\n\n"
+                            f"<b>{html.escape(full_name)}</b> ham kanallarga obuna bo'ldi.\n"
+                            f"🎟 Sizga tanlovdagi ilk biletingiz berildi: <b>#{awarded_ticket_id}</b>\n\n"
+                            "💡 Yana do'stlar taklif qilsangiz, har bir yangi do'st uchun <b>+1 ta qo'shimcha bilet</b> olasiz!"
+                        ),
+                    )
+                elif ref_count > 2 and awarded_ticket_id:
+                    await bot.send_message(
+                        chat_id=valid_referrer,
+                        text=(
+                            "🥳 <b>Yangi referal!</b>\n\n"
+                            f"Sizning havolangiz orqali <b>{html.escape(full_name)}</b> qo'shildi.\n"
+                            f"🎟 Sizga <b>+1 ta yangi bilet (#{awarded_ticket_id})</b> berildi!\n"
+                            f"📊 Jami biletlaringiz: <b>{len(ref_tickets)} ta</b>"
+                        ),
+                    )
             except Exception as e:
                 logger.warning("Referrerga xabar yuborilmadi (%s): %s", valid_referrer, e)
     else:
-        tickets, _ = get_user_tickets_and_refs(user_id)
-        await bot.send_message(
-            chat_id=chat_id,
-            text=(
-                f"👋 <b>Xush kelibsiz, {html.escape(full_name)}!</b>\n\n"
-                f"Siz tanlov ishtirokchisisiz.\n"
-                f"🎟 Sizda hozir <b>{len(tickets)} ta</b> bilet mavjud.\n\n"
-                f"Quyidagi menyudan kerakli bo'limni tanlang 👇"
-            ),
-            reply_markup=main_menu_keyboard(user_id),
-        )
+        if len(tickets) > 0:
+            await bot.send_message(
+                chat_id=chat_id,
+                text=(
+                    f"👋 <b>Xush kelibsiz, {html.escape(full_name)}!</b>\n\n"
+                    f"Siz tanlov ishtirokchisisiz.\n"
+                    f"🎟 Sizda hozir <b>{len(tickets)} ta</b> bilet mavjud.\n\n"
+                    f"Quyidagi menyudan kerakli bo'limni tanlang 👇"
+                ),
+                reply_markup=main_menu_keyboard(user_id),
+            )
+        else:
+            qoldi = max(0, 2 - my_refs)
+            await bot.send_message(
+                chat_id=chat_id,
+                text=(
+                    f"👋 <b>Xush kelibsiz, {html.escape(full_name)}!</b>\n\n"
+                    f"⏳ Bilet olish uchun yana <b>{qoldi} ta</b> do'stingizni taklif qilishingiz kerak "
+                    f"(<b>{my_refs} / 2</b>).\n\n"
+                    f"🔗 <b>Shaxsiy havolangiz:</b>\n<code>{ref_link}</code>"
+                ),
+                reply_markup=main_menu_keyboard(user_id),
+            )
 
 
 # ==============================================================================
@@ -526,6 +585,20 @@ async def menu_my_tickets(message: Message, bot: Bot) -> None:
     if len(tickets) > 30:
         tickets_preview += f" ... (va yana {len(tickets) - 30} ta)"
 
+    if len(tickets) == 0:
+        qoldi = max(0, 2 - refs_count)
+        await message.answer(
+            f"🎟 <b>SIZNING BILETLARINGIZ</b>\n\n"
+            f"🎫 Biletlar soni: <b>0 ta</b>\n"
+            f"👥 Taklif qilgan do'stlaringiz: <b>{refs_count} / 2 nafar</b>\n\n"
+            f"⏳ Ilk biletni olish uchun yana <b>{qoldi} ta do'stingizga</b> havolani yuboring "
+            f"(ular kanallarga obuna bo'lishi kerak):\n\n"
+            f"🔗 <b>Shaxsiy referal havolangiz:</b>\n"
+            f"<code>{ref_link}</code>",
+            reply_markup=share_referral_keyboard(ref_link),
+        )
+        return
+
     await message.answer(
         f"🎟 <b>SIZNING BILETLARINGIZ</b>\n\n"
         f"🎫 Jami biletlar soni: <b>{len(tickets)} ta</b>\n"
@@ -533,7 +606,8 @@ async def menu_my_tickets(message: Message, bot: Bot) -> None:
         f"🔢 Bilet raqamlaringiz: <code>{tickets_preview or '—'}</code>\n\n"
         f"🔗 <b>Shaxsiy referal havolangiz:</b>\n"
         f"<code>{ref_link}</code>\n\n"
-        f"💡 Havolani do'stlaringizga yuboring — har bir obuna bo'lgan do'stingiz uchun <b>+1 ta bilet</b> olasiz!"
+        f"💡 Havolani do'stlaringizga yuboring — har bir yangi obuna bo'lgan do'stingiz uchun <b>+1 ta bilet</b> olasiz!",
+        reply_markup=share_referral_keyboard(ref_link),
     )
 
 
