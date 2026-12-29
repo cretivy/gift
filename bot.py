@@ -42,15 +42,17 @@ DB_PATH = os.getenv("DB_PATH", "giveaway.db")
 # Tanlov shartlari va sovrinlar matni (xohishingizga ko'ra tahrirlang)
 CONTEST_INFO_TEXT = (
     "🎁 <b>TANLOV SHARTLARI VA SOVRINLAR</b>\n\n"
+    "🏆 <b>Sovrinlar jamg'armasi:</b>\n"
+    "🥇 1-o'rin: Eksklyuziv Telegram NFT Gift 💎 — "
+    "<a href='https://t.me/nft/LibertyFigure-82798'>LibertyFigure #82798</a>\n"
+    "🥈 2-o'rin: 150 Telegram Stars ⭐️\n"
+    "🥉 3-o'rin: 100 Telegram Stars ⭐️\n\n"
     "📌 <b>Ishtirok etish shartlari:</b>\n"
-    "1. Ikkala homiy kanalimizga obuna bo'ling.\n"
+    "1. Ikkala homiy kanalimizga (@satcrack va @starsnft1market) obuna bo'ling.\n"
     "2. Shaxsiy referal havolangizni <b>2 ta do'stingizga yuboring</b> — ular ham kanallarga obuna bo'lgach, sizga ilk 🎟 bilet beriladi!\n"
     "3. Shundan keyin ham do'stlaringizni taklif qilsangiz, har bir yangi do'stingiz uchun <b>+1 ta qo'shimcha bilet</b> olasiz!\n\n"
-    "🏆 <b>Sovrinlar:</b>\n"
-    "🥇 1-o'rin — Maxsus sovrin\n"
-    "🥈 2-o'rin — Maxsus sovrin\n"
-    "🥉 3-o'rin — Maxsus sovrin\n\n"
-    "🍀 Barchaga omad tilaymiz! Biletlar soni qancha ko'p bo'lsa, g'olib bo'lish imkoniyati shuncha yuqori!"
+    "⏰ <b>G'oliblar:</b> 31-dekabr kuni soat 10:00 da random orqali adolatli tarzda aniqlanadi.\n\n"
+    "🍀 Barchaga omad tilaymiz!"
 )
 # ==============================================================================
 
