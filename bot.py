@@ -1169,6 +1169,7 @@ async def menu_sprint_leaderboard(message: Message, bot: Bot) -> None:
 
     lines = [
         "⚡ <b>15 DAQIQALIK TEZKOR KONKURS REYTINGI</b>\n",
+        "🎁 Sovrin: <b>15 Starsli Ayiqcha 🐻⭐️</b> (1-o‘ringa!)\n",
         f"⏳ Qolgan vaqt: <b>{mins:02d} daq {secs:02d} son</b>",
         f"👤 Sizning natijangiz: <b>{my_score} ta obunachi</b>\n",
         "🏆 <b>Top-10 yetakchilar:</b>",
@@ -1387,8 +1388,9 @@ async def cb_admin_sprint_start(callback: CallbackQuery, bot: Bot) -> None:
                 chat_id=uid,
                 text=(
                     "⚡ <b>15 DAQIQALIK TEZKOR KONKURS BOSHLANDI!</b>\n\n"
+                    "🎁 <b>Sovrin:</b> 15 Starsli Ayiqcha 🐻⭐️\n"
                     "⏱ Atigi <b>15 daqiqa</b> ichida kim o‘z havolasi orqali kanalga eng ko‘p "
-                    "obunachi qo‘shsa — <b>g‘olib bo‘ladi!</b> 🏆\n\n"
+                    "obunachi qo‘shsa — <b>🐻 15 Starsli Ayiqcha</b> sohibi bo‘ladi!\n\n"
                     "🔗 <b>Shaxsiy havolangiz:</b>\n"
                     f"<code>{ref_link}</code>\n\n"
                     "👇 Tezda do‘stlaringizga yuboring va «⚡ Tezkor Reyting» tugmasi orqali natijani kuzating!"
