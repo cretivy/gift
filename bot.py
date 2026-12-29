@@ -4,7 +4,7 @@ import logging
 import os
 import random
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 try:
@@ -155,6 +155,30 @@ def init_db() -> None:
                 )
                 """,
             )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_sprint (
+                    id SERIAL PRIMARY KEY,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    started_at TEXT NOT NULL,
+                    ends_at TEXT NOT NULL
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_sprint_refs (
+                    id SERIAL PRIMARY KEY,
+                    sprint_id INTEGER NOT NULL,
+                    referrer_id BIGINT NOT NULL,
+                    invited_user_id BIGINT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(sprint_id, invited_user_id)
+                )
+                """,
+            )
             if not _fetchone(conn, "SELECT 1 FROM gift_meta WHERE key = ?", ("restored_initial_6",)):
                 seed_now = "2026-12-29T23:00:00"
                 seed_users = [
@@ -238,6 +262,39 @@ def init_db() -> None:
                 CREATE TABLE IF NOT EXISTS gift_pending_referrals (
                     user_id INTEGER PRIMARY KEY,
                     referrer_id INTEGER NOT NULL
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_sprint (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    started_at TEXT NOT NULL,
+                    ends_at TEXT NOT NULL
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_sprint_refs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sprint_id INTEGER NOT NULL,
+                    referrer_id INTEGER NOT NULL,
+                    invited_user_id INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(sprint_id, invited_user_id)
                 )
                 """,
             )
@@ -525,6 +582,105 @@ def reset_giveaway_db() -> None:
 
 
 # ==============================================================================
+# ⚡ 15 DAQIQALIK TEZKOR KONKURS FUNKSIYALARI
+# ==============================================================================
+def get_active_sprint() -> Optional[dict]:
+    with get_conn() as conn:
+        return _fetchone(
+            conn,
+            "SELECT * FROM gift_sprint WHERE is_active = 1 ORDER BY id DESC LIMIT 1",
+        )
+
+
+def start_new_sprint(duration_minutes: int = 15) -> dict:
+    now = datetime.now()
+    ends = now + timedelta(minutes=duration_minutes)
+    now_str = now.isoformat(timespec="seconds")
+    ends_str = ends.isoformat(timespec="seconds")
+    with get_conn() as conn:
+        _execute(conn, "UPDATE gift_sprint SET is_active = 0 WHERE is_active = 1")
+        cur = conn.cursor()
+        if USE_PG:
+            cur.execute(
+                "INSERT INTO gift_sprint (is_active, started_at, ends_at) VALUES (1, %s, %s) RETURNING id",
+                (now_str, ends_str),
+            )
+            sprint_id = int(cur.fetchone()["id"])
+        else:
+            cur.execute(
+                "INSERT INTO gift_sprint (is_active, started_at, ends_at) VALUES (1, ?, ?)",
+                (now_str, ends_str),
+            )
+            sprint_id = int(cur.lastrowid)
+        conn.commit()
+    return {
+        "id": sprint_id,
+        "is_active": 1,
+        "started_at": now_str,
+        "ends_at": ends_str,
+    }
+
+
+def finish_sprint(sprint_id: int) -> None:
+    with get_conn() as conn:
+        _execute(conn, "UPDATE gift_sprint SET is_active = 0 WHERE id = ?", (sprint_id,))
+        conn.commit()
+
+
+def record_sprint_referral(referrer_id: int, invited_user_id: int) -> Optional[int]:
+    sprint = get_active_sprint()
+    if not sprint:
+        return None
+    if datetime.now() >= datetime.fromisoformat(sprint["ends_at"]):
+        return None
+    now_str = datetime.now().isoformat(timespec="seconds")
+    with get_conn() as conn:
+        _execute(
+            conn,
+            """
+            INSERT INTO gift_sprint_refs (sprint_id, referrer_id, invited_user_id, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (sprint_id, invited_user_id) DO NOTHING
+            """,
+            (sprint["id"], referrer_id, invited_user_id, now_str),
+        )
+        row = _fetchone(
+            conn,
+            "SELECT COUNT(*) AS cnt FROM gift_sprint_refs WHERE sprint_id = ? AND referrer_id = ?",
+            (sprint["id"], referrer_id),
+        )
+        conn.commit()
+        return int(row["cnt"]) if row else 0
+
+
+def get_sprint_leaderboard(sprint_id: int, limit: int = 10) -> list[dict]:
+    with get_conn() as conn:
+        return _fetchall(
+            conn,
+            f"""
+            SELECT r.referrer_id AS user_id, u.full_name, u.username, COUNT(*) AS cnt
+            FROM gift_sprint_refs r
+            JOIN gift_users u ON u.user_id = r.referrer_id
+            WHERE r.sprint_id = ?
+            GROUP BY r.referrer_id, u.full_name, u.username
+            ORDER BY cnt DESC, MIN(r.id) ASC
+            LIMIT {int(limit)}
+            """,
+            (sprint_id,),
+        )
+
+
+def get_user_sprint_score(sprint_id: int, user_id: int) -> int:
+    with get_conn() as conn:
+        row = _fetchone(
+            conn,
+            "SELECT COUNT(*) AS cnt FROM gift_sprint_refs WHERE sprint_id = ? AND referrer_id = ?",
+            (sprint_id, user_id),
+        )
+        return int(row["cnt"]) if row else 0
+
+
+# ==============================================================================
 # 🔐 MAJBURIY OBUNA TEKSHIRUVI
 # ==============================================================================
 def build_channel_url(channel: str, custom_link: str) -> str:
@@ -583,7 +739,10 @@ def subscribe_keyboard() -> InlineKeyboardMarkup:
 def main_menu_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton(text="🎁 Tanlovda qatnashish")],
-        [KeyboardButton(text="🎟 Mening biletlarim")],
+        [
+            KeyboardButton(text="🎟 Mening biletlarim"),
+            KeyboardButton(text="⚡ Tezkor Reyting"),
+        ],
         [
             KeyboardButton(text="🎁 Tanlov shartlari va sovrinlar"),
             KeyboardButton(text="📊 Statistika"),
@@ -620,6 +779,12 @@ def admin_panel_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(
                     text="⏰ Eslatma kutayotganlar",
                     callback_data="admin_reminders",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⚡ 15 daqiqalik Tezkor Konkurs",
+                    callback_data="admin_sprint_menu",
                 )
             ],
             [
@@ -755,8 +920,18 @@ async def complete_registration(
         )
 
         if valid_referrer:
+            sprint_cnt = record_sprint_referral(valid_referrer, user_id)
             try:
                 ref_tickets, _ = get_user_tickets_and_refs(valid_referrer)
+                if sprint_cnt is not None:
+                    await bot.send_message(
+                        chat_id=valid_referrer,
+                        text=(
+                            f"⚡ <b>Tezkor konkurs: +1 yangi obunachi!</b>\n"
+                            f"<b>{html.escape(full_name)}</b> kanallarga obuna bo'ldi.\n"
+                            f"🏆 Tezkor konkursdagi balingiz: <b>{sprint_cnt} ta</b>"
+                        ),
+                    )
                 if ref_count == 1:
                     await bot.send_message(
                         chat_id=valid_referrer,
@@ -970,6 +1145,45 @@ async def menu_contest_info(message: Message) -> None:
     await message.answer(CONTEST_INFO_TEXT)
 
 
+@router.message(F.text == "⚡ Tezkor Reyting")
+async def menu_sprint_leaderboard(message: Message, bot: Bot) -> None:
+    user = message.from_user
+    if not user:
+        return
+    sprint = get_active_sprint()
+    if not sprint:
+        await message.answer(
+            "⚡ <b>Tezkor 15 daqiqalik konkurs hozir faol emas.</b>\n\n"
+            "Yangi tezkor konkurs boshlanishi bilan bot orqali xabar beramiz!"
+        )
+        return
+
+    ends = datetime.fromisoformat(sprint["ends_at"])
+    rem_sec = max(0, int((ends - datetime.now()).total_seconds()))
+    mins, secs = divmod(rem_sec, 60)
+
+    top = get_sprint_leaderboard(sprint["id"], limit=10)
+    my_score = get_user_sprint_score(sprint["id"], user.id)
+    bot_info = await bot.get_me()
+    ref_link = f"https://t.me/{bot_info.username}?start={user.id}"
+
+    lines = [
+        "⚡ <b>15 DAQIQALIK TEZKOR KONKURS REYTINGI</b>\n",
+        f"⏳ Qolgan vaqt: <b>{mins:02d} daq {secs:02d} son</b>",
+        f"👤 Sizning natijangiz: <b>{my_score} ta obunachi</b>\n",
+        "🏆 <b>Top-10 yetakchilar:</b>",
+    ]
+    if not top:
+        lines.append("— Hali hech kim obunachi qo'shmagan. Birinchi bo'ling!")
+    else:
+        for idx, row in enumerate(top, start=1):
+            uname = f"@{row['username']}" if row["username"] else html.escape(row["full_name"])
+            lines.append(f"{idx}. {uname} — <b>{row['cnt']} ta</b>")
+
+    lines.append(f"\n🔗 <b>Shaxsiy havolangiz:</b>\n<code>{ref_link}</code>")
+    await message.answer("\n".join(lines), reply_markup=share_referral_keyboard(ref_link))
+
+
 @router.message(F.text == "📊 Statistika")
 async def menu_stats(message: Message) -> None:
     users_cnt, qualified_cnt, tickets_cnt = get_stats()
@@ -1092,6 +1306,153 @@ async def cb_admin_reminders(callback: CallbackQuery) -> None:
                 "\n".join(lines),
                 reply_markup=refresh_kb if is_last else None,
             )
+
+
+# --- 0.6. 15 daqiqalik Tezkor Konkurs ---
+def _format_sprint_report(sprint: dict) -> str:
+    ends = datetime.fromisoformat(sprint["ends_at"])
+    rem_sec = max(0, int((ends - datetime.now()).total_seconds()))
+    mins, secs = divmod(rem_sec, 60)
+    top = get_sprint_leaderboard(sprint["id"], limit=10)
+
+    lines = [
+        "⚡ <b>15 DAQIQALIK TEZKOR KONKURS</b>\n",
+        f"⏳ Qolgan vaqt: <b>{mins:02d} daq {secs:02d} son</b>\n",
+        "🏆 <b>Hozirgi Top-10:</b>",
+    ]
+    if not top:
+        lines.append("— Hali natijalar yo'q.")
+    else:
+        for idx, row in enumerate(top, start=1):
+            uname = f"@{row['username']}" if row["username"] else "username yo'q"
+            lines.append(
+                f"{idx}. <b>{html.escape(row['full_name'])}</b> ({uname}) — <b>{row['cnt']} ta</b>"
+            )
+    return "\n".join(lines)
+
+
+@router.callback_query(F.data == "admin_sprint_menu")
+async def cb_admin_sprint_menu(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await callback.answer()
+    sprint = get_active_sprint()
+    if sprint:
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="🔄 Reytingni yangilash", callback_data="admin_sprint_menu")],
+                [InlineKeyboardButton(text="🛑 Hoziroq yakunlash", callback_data="admin_sprint_stop")],
+                [InlineKeyboardButton(text="🔙 Orqaga", callback_data="admin_cancel")],
+            ]
+        )
+        if callback.message:
+            await callback.message.edit_text(_format_sprint_report(sprint), reply_markup=kb)
+    else:
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="▶️ 15 daqiqalik konkursni boshlash", callback_data="admin_sprint_start")],
+                [InlineKeyboardButton(text="🔙 Orqaga", callback_data="admin_cancel")],
+            ]
+        )
+        if callback.message:
+            await callback.message.edit_text(
+                "⚡ <b>15 DAQIQALIK TEZKOR KONKURS</b>\n\n"
+                "Boshlaganingizda barcha foydalanuvchilarga xabar boradi va 15 minut ichida "
+                "kim eng ko'p obunachi qo'shsa, bot avtomatik Top g'oliblarni aniqlaydi.",
+                reply_markup=kb,
+            )
+
+
+@router.callback_query(F.data == "admin_sprint_start")
+async def cb_admin_sprint_start(callback: CallbackQuery, bot: Bot) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await callback.answer("Tezkor konkurs boshlandi!")
+    sprint = start_new_sprint(15)
+    bot_info = await bot.get_me()
+
+    if callback.message:
+        await callback.message.edit_text(
+            "⚡ <b>15 daqiqalik konkurs boshlandi!</b>\nFoydalanuvchilarga xabar yuborilmoqda...",
+        )
+
+    user_ids = get_all_user_ids()
+    sent = 0
+    for uid in user_ids:
+        ref_link = f"https://t.me/{bot_info.username}?start={uid}"
+        try:
+            await bot.send_message(
+                chat_id=uid,
+                text=(
+                    "⚡ <b>15 DAQIQALIK TEZKOR KONKURS BOSHLANDI!</b>\n\n"
+                    "⏱ Atigi <b>15 daqiqa</b> ichida kim o‘z havolasi orqali kanalga eng ko‘p "
+                    "obunachi qo‘shsa — <b>g‘olib bo‘ladi!</b> 🏆\n\n"
+                    "🔗 <b>Shaxsiy havolangiz:</b>\n"
+                    f"<code>{ref_link}</code>\n\n"
+                    "👇 Tezda do‘stlaringizga yuboring va «⚡ Tezkor Reyting» tugmasi orqali natijani kuzating!"
+                ),
+                reply_markup=share_referral_keyboard(ref_link),
+            )
+            sent += 1
+        except Exception:
+            pass
+        await asyncio.sleep(0.05)
+
+    await bot.send_message(
+        chat_id=ADMIN_ID,
+        text=f"✅ Tezkor konkurs e'loni <b>{sent} ta</b> foydalanuvchiga yuborildi.\n15 daqiqa tugagach natijalar avtomatik keladi!",
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="🔄 Reytingni ko'rish", callback_data="admin_sprint_menu")]
+            ]
+        ),
+    )
+
+
+@router.callback_query(F.data == "admin_sprint_stop")
+async def cb_admin_sprint_stop(callback: CallbackQuery, bot: Bot) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    sprint = get_active_sprint()
+    if not sprint:
+        await callback.answer("Faol tezkor konkurs yo'q.", show_alert=True)
+        return
+    finish_sprint(sprint["id"])
+    await callback.answer("Konkurs yakunlandi!")
+    await send_sprint_results_to_admin(bot, sprint["id"])
+
+
+async def send_sprint_results_to_admin(bot: Bot, sprint_id: int) -> None:
+    top = get_sprint_leaderboard(sprint_id, limit=10)
+    lines = ["🏁 <b>15 DAQIQALIK TEZKOR KONKURS YAKUNLANDI!</b>\n"]
+    if not top:
+        lines.append("😔 Bu 15 daqiqa ichida hech kim yangi obunachi qo'shmagan.")
+    else:
+        lines.append("🏆 <b>G'OLIBLAR VA REYTING:</b>\n")
+        for idx, row in enumerate(top, start=1):
+            uname = f"@{row['username']}" if row["username"] else "username yo'q"
+            lines.append(
+                f"{idx}. <b>{html.escape(row['full_name'])}</b> ({uname})\n"
+                f"   🆔 <code>{row['user_id']}</code> | 👥 Qo'shgan obunachilari: <b>{row['cnt']} ta</b>"
+            )
+    await bot.send_message(chat_id=ADMIN_ID, text="\n".join(lines), reply_markup=admin_panel_keyboard())
+
+
+async def sprint_watcher_loop(bot: Bot) -> None:
+    while True:
+        try:
+            sprint = get_active_sprint()
+            if sprint:
+                ends = datetime.fromisoformat(sprint["ends_at"])
+                if datetime.now() >= ends:
+                    finish_sprint(sprint["id"])
+                    await send_sprint_results_to_admin(bot, sprint["id"])
+        except Exception as e:
+            logger.error("Sprint watcher xatosi: %s", e)
+        await asyncio.sleep(10)
 
 
 # --- 1. Rassilka (Broadcast) ---
@@ -1307,10 +1668,12 @@ async def main() -> None:
     logger.info("Bot ishga tushmoqda...")
     await bot.delete_webhook(drop_pending_updates=True)
     reminder_task = asyncio.create_task(reminder_loop(bot))
+    sprint_task = asyncio.create_task(sprint_watcher_loop(bot))
     try:
         await dp.start_polling(bot)
     finally:
         reminder_task.cancel()
+        sprint_task.cancel()
 
 
 if __name__ == "__main__":
