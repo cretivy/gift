@@ -187,10 +187,14 @@ def init_db() -> None:
                     status TEXT NOT NULL,
                     round_num INTEGER NOT NULL DEFAULT 0,
                     reg_ends_at TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    round_minutes INTEGER NOT NULL DEFAULT 120,
+                    round_ends_at TEXT
                 )
                 """,
             )
+            _execute(conn, "ALTER TABLE gift_battle_sessions ADD COLUMN IF NOT EXISTS round_minutes INTEGER NOT NULL DEFAULT 120")
+            _execute(conn, "ALTER TABLE gift_battle_sessions ADD COLUMN IF NOT EXISTS round_ends_at TEXT")
             _execute(
                 conn,
                 """
@@ -361,10 +365,17 @@ def init_db() -> None:
                     status TEXT NOT NULL,
                     round_num INTEGER NOT NULL DEFAULT 0,
                     reg_ends_at TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    round_minutes INTEGER NOT NULL DEFAULT 120,
+                    round_ends_at TEXT
                 )
                 """,
             )
+            b_cols = [r["name"] for r in _fetchall(conn, "PRAGMA table_info(gift_battle_sessions)")]
+            if "round_minutes" not in b_cols:
+                _execute(conn, "ALTER TABLE gift_battle_sessions ADD COLUMN round_minutes INTEGER NOT NULL DEFAULT 120")
+            if "round_ends_at" not in b_cols:
+                _execute(conn, "ALTER TABLE gift_battle_sessions ADD COLUMN round_ends_at TEXT")
             _execute(
                 conn,
                 """
@@ -801,7 +812,7 @@ def get_active_battle() -> Optional[dict]:
         )
 
 
-def start_battle_session(reg_minutes: int = 60) -> dict:
+def start_battle_session(reg_minutes: int = 60, round_minutes: int = 120) -> dict:
     now = datetime.now()
     reg_ends = now + timedelta(minutes=reg_minutes)
     now_str = now.isoformat(timespec="seconds")
@@ -811,18 +822,32 @@ def start_battle_session(reg_minutes: int = 60) -> dict:
         cur = conn.cursor()
         if USE_PG:
             cur.execute(
-                "INSERT INTO gift_battle_sessions (status, round_num, reg_ends_at, created_at) VALUES ('registration', 0, %s, %s) RETURNING id",
-                (ends_str, now_str),
+                """
+                INSERT INTO gift_battle_sessions (status, round_num, reg_ends_at, created_at, round_minutes)
+                VALUES ('registration', 0, %s, %s, %s) RETURNING id
+                """,
+                (ends_str, now_str, round_minutes),
             )
             bid = int(cur.fetchone()["id"])
         else:
             cur.execute(
-                "INSERT INTO gift_battle_sessions (status, round_num, reg_ends_at, created_at) VALUES ('registration', 0, ?, ?)",
-                (ends_str, now_str),
+                """
+                INSERT INTO gift_battle_sessions (status, round_num, reg_ends_at, created_at, round_minutes)
+                VALUES ('registration', 0, ?, ?, ?)
+                """,
+                (ends_str, now_str, round_minutes),
             )
             bid = int(cur.lastrowid)
         conn.commit()
-    return {"id": bid, "status": "registration", "round_num": 0, "reg_ends_at": ends_str, "created_at": now_str}
+    return {
+        "id": bid,
+        "status": "registration",
+        "round_num": 0,
+        "reg_ends_at": ends_str,
+        "created_at": now_str,
+        "round_minutes": round_minutes,
+        "round_ends_at": None,
+    }
 
 
 def add_battle_player(battle_id: int, user_id: int, full_name: str, username: Optional[str]) -> bool:
@@ -941,12 +966,14 @@ def cast_battle_vote(match_id: int, voter_id: int, voted_for_id: int) -> bool:
         return True
 
 
-def update_battle_state(battle_id: int, status: str, round_num: int) -> None:
+def update_battle_state(
+    battle_id: int, status: str, round_num: int, round_ends_at: Optional[str] = None
+) -> None:
     with get_conn() as conn:
         _execute(
             conn,
-            "UPDATE gift_battle_sessions SET status = ?, round_num = ? WHERE id = ?",
-            (status, round_num, battle_id),
+            "UPDATE gift_battle_sessions SET status = ?, round_num = ?, round_ends_at = ? WHERE id = ?",
+            (status, round_num, round_ends_at, battle_id),
         )
         conn.commit()
 
@@ -1996,16 +2023,21 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
     if not battle:
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="▶️ Battle ro'yxatga olishni boshlash (1 soat)", callback_data="admin_battle_start_reg")],
+                [InlineKeyboardButton(text="▶️ Boshlash (har raund 1 soat)", callback_data="admin_battle_start_reg:60")],
+                [InlineKeyboardButton(text="▶️ Boshlash (har raund 2 soat — tavsiya)", callback_data="admin_battle_start_reg:120")],
+                [InlineKeyboardButton(text="▶️ Boshlash (har raund 4 soat)", callback_data="admin_battle_start_reg:240")],
+                [InlineKeyboardButton(text="▶️ Boshlash (har raund 6 soat)", callback_data="admin_battle_start_reg:360")],
                 [InlineKeyboardButton(text="🔙 Orqaga", callback_data="admin_cancel")],
             ]
         )
         if callback.message:
             await callback.message.edit_text(
-                "⚔️ <b>BATTLE (1v1 OVOZ BERISH)</b>\n\n"
-                "1. 1 soat davomida qatnashchilar yig'iladi (2 ta kanal obunasi tekshiriladi).\n"
-                "2. Keyin qatnashchilar 2 tadan juftlikka bo'linib, kanalda ovoz berish boshlanadi.\n"
-                f"3. Ovoz berishda faqat <b>{KANAL_2}</b> obunachilari ovoz bera oladi!",
+                "⚔️ <b>BATTLE (1v1 OVOZ BERISH — TO'LIQ AVTOMATIK)</b>\n\n"
+                "1. 1 soat davomida qatnashchilar yig'iladi.\n"
+                "2. Keyin bot avtomatik 2 tadan juftliklarga bo'lib, raundlarni boshlaydi.\n"
+                f"3. Har bir raund tanlangan vaqt tugashi bilan avtomatik yakunlanadi (Chempiongacha)!\n"
+                f"4. Faqat <b>{KANAL_2}</b> obunachilari ovoz bera oladi.\n\n"
+                "Raund davomiyligini tanlab boshlang 👇",
                 reply_markup=kb,
             )
         return
@@ -2035,7 +2067,14 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
     # status == 'fighting'
     round_num = battle["round_num"]
     matches = get_battle_round_matches(battle["id"], round_num)
-    lines = [f"⚔️ <b>BATTLE: {round_num}-RAUND NATIJALARI</b>\n"]
+    rem_text = ""
+    if battle.get("round_ends_at"):
+        r_ends = datetime.fromisoformat(battle["round_ends_at"])
+        r_sec = max(0, int((r_ends - datetime.now()).total_seconds()))
+        rh, rrem = divmod(r_sec, 3600)
+        rm, _ = divmod(rrem, 60)
+        rem_text = f"⏳ Raund tugashiga: <b>{rh:02d} soat {rm:02d} daq</b>\n\n"
+    lines = [f"⚔️ <b>BATTLE: {round_num}-RAUND NATIJALARI</b>\n{rem_text}"]
     for m in matches:
         v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
         lines.append(f"• {html.escape(m['p1_name'])} (<b>{v1}</b>) vs {html.escape(m['p2_name'])} (<b>{v2}</b>)")
@@ -2050,12 +2089,13 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
         await callback.message.edit_text("\n".join(lines), reply_markup=kb)
 
 
-@router.callback_query(F.data == "admin_battle_start_reg")
+@router.callback_query(F.data.startswith("admin_battle_start_reg:"))
 async def cb_admin_battle_start_reg(callback: CallbackQuery) -> None:
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("Ruxsat yo'q!", show_alert=True)
         return
-    start_battle_session(60)
+    round_minutes = int((callback.data or "admin_battle_start_reg:120").split(":")[1])
+    start_battle_session(60, round_minutes)
     await callback.answer("Battle ro'yxatga olish boshlandi!")
     await cb_admin_battle_menu(callback)
 
@@ -2089,11 +2129,13 @@ async def cb_admin_battle_post_reg(callback: CallbackQuery, bot: Bot) -> None:
         await callback.answer(f"❌ Xatolik: {e}", show_alert=True)
 
 
-async def launch_battle_round(bot: Bot, battle_id: int, round_num: int) -> tuple[bool, str]:
+async def launch_battle_round(
+    bot: Bot, battle_id: int, round_num: int, round_minutes: int = 120
+) -> tuple[bool, str]:
     alive = get_battle_players(battle_id, only_alive=True)
     if len(alive) == 1:
         champ = alive[0]
-        update_battle_state(battle_id, "finished", round_num)
+        update_battle_state(battle_id, "finished", round_num, None)
         uname = f"@{champ['username']}" if champ["username"] else "username yo'q"
         msg = (
             f"🏆 <b>BATTLE CHEMPIONI ANIQLANDI!</b>\n\n"
@@ -2108,17 +2150,21 @@ async def launch_battle_round(bot: Bot, battle_id: int, round_num: int) -> tuple
         return False, msg
 
     if len(alive) < 2:
-        update_battle_state(battle_id, "finished", round_num)
+        update_battle_state(battle_id, "finished", round_num, None)
         return False, "😔 Battle uchun yetarli qatnashchi yo'q (kamida 2 kishi kerak)."
 
     random.shuffle(alive)
-    update_battle_state(battle_id, "fighting", round_num)
+    round_ends = (datetime.now() + timedelta(minutes=round_minutes)).isoformat(timespec="seconds")
+    update_battle_state(battle_id, "fighting", round_num, round_ends)
 
+    hours = round_minutes // 60
+    dur_label = f"{hours} soat" if hours >= 1 else f"{round_minutes} daqiqa"
     try:
         await bot.send_message(
             chat_id=KANAL_2,
             text=(
                 f"⚔️ <b>BATTLE {round_num}-RAUND BOSHLANDI!</b>\n\n"
+                f"⏱ Davomiyligi: <b>{dur_label}</b> (keyin avtomatik keyingi raundga o'tiladi!)\n"
                 f"📊 Juftliklarga ovoz bering! (Faqat <b>{KANAL_2}</b> obunachilari ovoz bera oladi)"
             ),
         )
@@ -2165,6 +2211,24 @@ async def launch_battle_round(bot: Bot, battle_id: int, round_num: int) -> tuple
     return True, f"✅ {round_num}-raund {KANAL_2} kanalida boshlandi!"
 
 
+async def advance_battle_round(bot: Bot, battle: dict) -> str:
+    matches = get_battle_round_matches(battle["id"], battle["round_num"])
+    for m in matches:
+        v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
+        if v1 > v2:
+            winner_id, loser_id = m["p1_id"], m["p2_id"]
+        elif v2 > v1:
+            winner_id, loser_id = m["p2_id"], m["p1_id"]
+        else:
+            winner_id, loser_id = random.choice([(m["p1_id"], m["p2_id"]), (m["p2_id"], m["p1_id"])])
+        close_battle_match(m["id"], winner_id)
+        eliminate_battle_player(battle["id"], loser_id)
+
+    round_mins = int(battle.get("round_minutes") or 120)
+    _, info = await launch_battle_round(bot, battle["id"], battle["round_num"] + 1, round_mins)
+    return info
+
+
 @router.callback_query(F.data == "admin_battle_launch_round")
 async def cb_admin_battle_launch_round(callback: CallbackQuery, bot: Bot) -> None:
     if callback.from_user.id != ADMIN_ID:
@@ -2175,7 +2239,8 @@ async def cb_admin_battle_launch_round(callback: CallbackQuery, bot: Bot) -> Non
         await callback.answer("Faol Battle yo'q.", show_alert=True)
         return
     await callback.answer("Raund boshlanmoqda...")
-    _, info = await launch_battle_round(bot, battle["id"], 1)
+    round_mins = int(battle.get("round_minutes") or 120)
+    _, info = await launch_battle_round(bot, battle["id"], 1, round_mins)
     await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
 
 
@@ -2189,20 +2254,7 @@ async def cb_admin_battle_next_round(callback: CallbackQuery, bot: Bot) -> None:
         await callback.answer("Faol raund yo'q.", show_alert=True)
         return
     await callback.answer("Natijalar hisoblanmoqda...")
-
-    matches = get_battle_round_matches(battle["id"], battle["round_num"])
-    for m in matches:
-        v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
-        if v1 > v2:
-            winner_id, loser_id = m["p1_id"], m["p2_id"]
-        elif v2 > v1:
-            winner_id, loser_id = m["p2_id"], m["p1_id"]
-        else:
-            winner_id, loser_id = random.choice([(m["p1_id"], m["p2_id"]), (m["p2_id"], m["p1_id"])])
-        close_battle_match(m["id"], winner_id)
-        eliminate_battle_player(battle["id"], loser_id)
-
-    _, info = await launch_battle_round(bot, battle["id"], battle["round_num"] + 1)
+    info = await advance_battle_round(bot, battle)
     await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
 
 
@@ -2213,7 +2265,7 @@ async def cb_admin_battle_finish(callback: CallbackQuery) -> None:
         return
     battle = get_active_battle()
     if battle:
-        update_battle_state(battle["id"], "finished", battle["round_num"])
+        update_battle_state(battle["id"], "finished", battle["round_num"], None)
     await callback.answer("Battle yakunlandi!", show_alert=True)
     if callback.message:
         await callback.message.edit_text("🛑 Battle yakunlandi.", reply_markup=admin_panel_keyboard())
@@ -2223,11 +2275,18 @@ async def battle_watcher_loop(bot: Bot) -> None:
     while True:
         try:
             battle = get_active_battle()
-            if battle and battle["status"] == "registration":
-                ends = datetime.fromisoformat(battle["reg_ends_at"])
-                if datetime.now() >= ends:
-                    _, info = await launch_battle_round(bot, battle["id"], 1)
-                    await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
+            if battle:
+                if battle["status"] == "registration":
+                    ends = datetime.fromisoformat(battle["reg_ends_at"])
+                    if datetime.now() >= ends:
+                        round_mins = int(battle.get("round_minutes") or 120)
+                        _, info = await launch_battle_round(bot, battle["id"], 1, round_mins)
+                        await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
+                elif battle["status"] == "fighting" and battle.get("round_ends_at"):
+                    r_ends = datetime.fromisoformat(battle["round_ends_at"])
+                    if datetime.now() >= r_ends:
+                        info = await advance_battle_round(bot, battle)
+                        await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
         except Exception as e:
             logger.error("Battle watcher xatosi: %s", e)
         await asyncio.sleep(10)
