@@ -783,7 +783,7 @@ def admin_panel_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(
-                    text="⚡ 15 daqiqalik Tezkor Konkurs",
+                    text="⚡ 1 soatlik Odam Qo'shish Konkursi",
                     callback_data="admin_sprint_menu",
                 )
             ],
@@ -992,10 +992,75 @@ async def complete_registration(
 # ==============================================================================
 # 👤 FOYDALANUVCHI HANDLERLARI
 # ==============================================================================
+async def send_add_contest_card(bot: Bot, chat_id: int, user_id: int) -> None:
+    sprint = get_active_sprint()
+    bot_info = await bot.get_me()
+    ref_link = f"https://t.me/{bot_info.username}?start={user_id}"
+
+    if not sprint:
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                "⏳ <b>Hozir 1 soatlik odam qo‘shish konkursi faol emas.</b>\n\n"
+                "Yangi konkurs boshlanishi bilan kanalda va botda xabar beramiz!\n"
+                f"🔗 Sizning shaxsiy havolangiz:\n<code>{ref_link}</code>"
+            ),
+            reply_markup=share_referral_keyboard(ref_link),
+        )
+        return
+
+    ends = datetime.fromisoformat(sprint["ends_at"])
+    rem_sec = max(0, int((ends - datetime.now()).total_seconds()))
+    mins, secs = divmod(rem_sec, 60)
+    my_score = get_user_sprint_score(sprint["id"], user_id)
+    top = get_sprint_leaderboard(sprint["id"], limit=5)
+
+    lines = [
+        "🔥 <b>ODAM QO‘SHING VA YUTING! (1 SOATLIK KONKURS)</b>\n",
+        f"⏳ Qolgan vaqt: <b>{mins:02d} daq {secs:02d} son</b>",
+        f"👤 Siz qo‘shgan odamlar: <b>{my_score} ta</b>\n",
+        "🏆 <b>Hozirgi Top-5:</b>",
+    ]
+    if not top:
+        lines.append("— Hali hech kim qo‘shmagan. Birinchi bo‘ling!")
+    else:
+        for idx, row in enumerate(top, start=1):
+            uname = f"@{row['username']}" if row["username"] else html.escape(row["full_name"])
+            lines.append(f"{idx}. {uname} — <b>{row['cnt']} ta</b>")
+
+    lines.append(
+        "\n📌 <b>Qanday qatnashiladi?</b>\n"
+        "Pastdagi shaxsiy havolangizni do‘stlaringizga va guruhlarga yuboring. "
+        "Kim 1 soat ichida eng ko‘p odamni kanallarga obuna qildirsa — <b>G‘OLIB bo‘ladi!</b> 🏆\n\n"
+        f"🔗 <b>Shaxsiy havolangiz:</b>\n<code>{ref_link}</code>"
+    )
+    await bot.send_message(
+        chat_id=chat_id,
+        text="\n".join(lines),
+        reply_markup=share_referral_keyboard(ref_link),
+    )
+
+
 @router.message(CommandStart())
-async def cmd_start(message: Message, command: CommandObject) -> None:
+async def cmd_start(message: Message, command: CommandObject, bot: Bot) -> None:
     user = message.from_user
     if not user:
+        return
+
+    if command.args == "add_contest":
+        subscribed = await is_user_subscribed(bot, user.id)
+        if not subscribed:
+            await message.answer(
+                "🔥 <b>Odam qo‘shing va yuting!</b>\n\n"
+                "Konkursda qatnashish uchun avval quyidagi <b>2 ta kanalga obuna bo‘ling</b>, "
+                "so‘ngra <b>«✅ Obunani tekshirish»</b> tugmasini bosing:",
+                reply_markup=subscribe_keyboard(),
+            )
+            return
+        if not get_user(user.id):
+            register_user_and_process_referral(user.id, user.username, user.full_name, None)
+        await send_add_contest_card(bot, message.chat.id, user.id)
+        await message.answer("📱 Asosiy menyu:", reply_markup=main_menu_keyboard(user.id))
         return
 
     if command.args and command.args.isdigit():
@@ -1309,7 +1374,7 @@ async def cb_admin_reminders(callback: CallbackQuery) -> None:
             )
 
 
-# --- 0.6. 15 daqiqalik Tezkor Konkurs ---
+# --- 0.6. 1 soatlik Odam Qo'shish Konkursi ---
 def _format_sprint_report(sprint: dict) -> str:
     ends = datetime.fromisoformat(sprint["ends_at"])
     rem_sec = max(0, int((ends - datetime.now()).total_seconds()))
@@ -1317,7 +1382,7 @@ def _format_sprint_report(sprint: dict) -> str:
     top = get_sprint_leaderboard(sprint["id"], limit=10)
 
     lines = [
-        "⚡ <b>15 DAQIQALIK TEZKOR KONKURS</b>\n",
+        "⚡ <b>1 SOATLIK ODAM QO‘SHISH KONKURSI</b>\n",
         f"⏳ Qolgan vaqt: <b>{mins:02d} daq {secs:02d} son</b>\n",
         "🏆 <b>Hozirgi Top-10:</b>",
     ]
@@ -1343,6 +1408,8 @@ async def cb_admin_sprint_menu(callback: CallbackQuery) -> None:
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
                 [InlineKeyboardButton(text="🔄 Reytingni yangilash", callback_data="admin_sprint_menu")],
+                [InlineKeyboardButton(text=f"📢 {KANAL_2} ga post tashlash", callback_data="admin_sprint_post_2")],
+                [InlineKeyboardButton(text=f"📢 {KANAL_1} ga post tashlash", callback_data="admin_sprint_post_1")],
                 [InlineKeyboardButton(text="🛑 Hoziroq yakunlash", callback_data="admin_sprint_stop")],
                 [InlineKeyboardButton(text="🔙 Orqaga", callback_data="admin_cancel")],
             ]
@@ -1352,17 +1419,52 @@ async def cb_admin_sprint_menu(callback: CallbackQuery) -> None:
     else:
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="▶️ 15 daqiqalik konkursni boshlash", callback_data="admin_sprint_start")],
+                [InlineKeyboardButton(text="▶️ 1 soatlik konkursni boshlash", callback_data="admin_sprint_start")],
                 [InlineKeyboardButton(text="🔙 Orqaga", callback_data="admin_cancel")],
             ]
         )
         if callback.message:
             await callback.message.edit_text(
-                "⚡ <b>15 DAQIQALIK TEZKOR KONKURS</b>\n\n"
-                "Boshlaganingizda barcha foydalanuvchilarga xabar boradi va 15 minut ichida "
-                "kim eng ko'p obunachi qo'shsa, bot avtomatik Top g'oliblarni aniqlaydi.",
+                "⚡ <b>1 SOATLIK ODAM QO‘SHISH KONKURSI</b>\n\n"
+                "Boshlaganingizda 1 soatlik taymer yoqiladi, foydalanuvchilarga xabar boradi "
+                "va kanalga <b>«👥 Odam qo‘shing va yuting!»</b> tugmali post tashlashingiz mumkin bo‘ladi.",
                 reply_markup=kb,
             )
+
+
+@router.callback_query(F.data.in_({"admin_sprint_post_1", "admin_sprint_post_2"}))
+async def cb_admin_sprint_post_channel(callback: CallbackQuery, bot: Bot) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    channel = KANAL_1 if callback.data == "admin_sprint_post_1" else KANAL_2
+    bot_info = await bot.get_me()
+    deep_link = f"https://t.me/{bot_info.username}?start=add_contest"
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="👥 Odam qo‘shing va yuting!",
+                    url=deep_link,
+                )
+            ]
+        ]
+    )
+    try:
+        await bot.send_message(
+            chat_id=channel,
+            text=(
+                "🔥 <b>1 SOATLIK ODAM QO‘SHISH KONKURSI BOSHLANDI!</b> ⚡️\n\n"
+                "🏆 <b>Shart juda oddiy:</b>\n"
+                "Shu <b>1 soat ichida</b> kim kanalimizga eng ko‘p obunachi qo‘shsa — "
+                "<b>G‘OLIB BO‘LADI!</b> 🎁\n\n"
+                "👇 Qatnashish uchun pastdagi tugmani bosing va shaxsiy havolangizni oling!"
+            ),
+            reply_markup=kb,
+        )
+        await callback.answer(f"✅ {channel} ga post tashlandi!", show_alert=True)
+    except Exception as e:
+        await callback.answer(f"❌ Xatolik ({channel}): {e}", show_alert=True)
 
 
 @router.callback_query(F.data == "admin_sprint_start")
@@ -1370,13 +1472,13 @@ async def cb_admin_sprint_start(callback: CallbackQuery, bot: Bot) -> None:
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("Ruxsat yo'q!", show_alert=True)
         return
-    await callback.answer("Tezkor konkurs boshlandi!")
-    sprint = start_new_sprint(15)
+    await callback.answer("1 soatlik konkurs boshlandi!")
+    sprint = start_new_sprint(60)
     bot_info = await bot.get_me()
 
     if callback.message:
         await callback.message.edit_text(
-            "⚡ <b>15 daqiqalik konkurs boshlandi!</b>\nFoydalanuvchilarga xabar yuborilmoqda...",
+            "⚡ <b>1 soatlik konkurs boshlandi!</b>\nFoydalanuvchilarga xabar yuborilmoqda...",
         )
 
     user_ids = get_all_user_ids()
@@ -1387,10 +1489,9 @@ async def cb_admin_sprint_start(callback: CallbackQuery, bot: Bot) -> None:
             await bot.send_message(
                 chat_id=uid,
                 text=(
-                    "⚡ <b>15 DAQIQALIK TEZKOR KONKURS BOSHLANDI!</b>\n\n"
-                    "🎁 <b>Sovrin:</b> 15 Starsli Ayiqcha 🐻⭐️\n"
-                    "⏱ Atigi <b>15 daqiqa</b> ichida kim o‘z havolasi orqali kanalga eng ko‘p "
-                    "obunachi qo‘shsa — <b>🐻 15 Starsli Ayiqcha</b> sohibi bo‘ladi!\n\n"
+                    "⚡ <b>1 SOATLIK ODAM QO‘SHISH KONKURSI BOSHLANDI!</b>\n\n"
+                    "⏱ Shu <b>1 soat</b> ichida kim o‘z havolasi orqali kanalga eng ko‘p "
+                    "obunachi qo‘shsa — <b>g‘olib bo‘ladi!</b> 🏆\n\n"
                     "🔗 <b>Shaxsiy havolangiz:</b>\n"
                     f"<code>{ref_link}</code>\n\n"
                     "👇 Tezda do‘stlaringizga yuboring va «⚡ Tezkor Reyting» tugmasi orqali natijani kuzating!"
@@ -1404,10 +1505,15 @@ async def cb_admin_sprint_start(callback: CallbackQuery, bot: Bot) -> None:
 
     await bot.send_message(
         chat_id=ADMIN_ID,
-        text=f"✅ Tezkor konkurs e'loni <b>{sent} ta</b> foydalanuvchiga yuborildi.\n15 daqiqa tugagach natijalar avtomatik keladi!",
+        text=(
+            f"✅ 1 soatlik konkurs e'loni <b>{sent} ta</b> foydalanuvchiga yuborildi.\n"
+            "Endi pastdagi tugma orqali kanalga ham knopkali post tashlashingiz mumkin 👇"
+        ),
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="🔄 Reytingni ko'rish", callback_data="admin_sprint_menu")]
+                [InlineKeyboardButton(text=f"📢 {KANAL_2} ga post tashlash", callback_data="admin_sprint_post_2")],
+                [InlineKeyboardButton(text=f"📢 {KANAL_1} ga post tashlash", callback_data="admin_sprint_post_1")],
+                [InlineKeyboardButton(text="🔄 Reytingni ko'rish", callback_data="admin_sprint_menu")],
             ]
         ),
     )
@@ -1429,9 +1535,9 @@ async def cb_admin_sprint_stop(callback: CallbackQuery, bot: Bot) -> None:
 
 async def send_sprint_results_to_admin(bot: Bot, sprint_id: int) -> None:
     top = get_sprint_leaderboard(sprint_id, limit=10)
-    lines = ["🏁 <b>15 DAQIQALIK TEZKOR KONKURS YAKUNLANDI!</b>\n"]
+    lines = ["🏁 <b>1 SOATLIK ODAM QO‘SHISH KONKURSI YAKUNLANDI!</b>\n"]
     if not top:
-        lines.append("😔 Bu 15 daqiqa ichida hech kim yangi obunachi qo'shmagan.")
+        lines.append("😔 Bu 1 soat ichida hech kim yangi obunachi qo'shmagan.")
     else:
         lines.append("🏆 <b>G'OLIBLAR VA REYTING:</b>\n")
         for idx, row in enumerate(top, start=1):
