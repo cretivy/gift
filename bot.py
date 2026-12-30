@@ -2077,6 +2077,7 @@ async def cb_admin_battle_post_reg(callback: CallbackQuery, bot: Bot) -> None:
             chat_id=KANAL_2,
             text=(
                 "⚔️ <b>KATTA BATTLE TURNIRI BOSHLANMOQDA!</b> 🔥\n\n"
+                "🎁 <b>Sovrin:</b> 25 Starsli Telegram Gift ⭐️🎁\n\n"
                 "⏳ <b>1 soat</b> davomida qatnashchilar yig'iladi, so'ngra "
                 "<b>2 tadan (1v1) Battle</b> boshlanadi! Eng ko'p ovoz yig'gan g'olib bo'ladi! 🏆\n\n"
                 "👇 Qatnashish uchun pastdagi tugmani bosing:"
@@ -2097,6 +2098,7 @@ async def launch_battle_round(bot: Bot, battle_id: int, round_num: int) -> tuple
         msg = (
             f"🏆 <b>BATTLE CHEMPIONI ANIQLANDI!</b>\n\n"
             f"🥇 G'olib: <b>{html.escape(champ['full_name'])}</b> ({uname})\n"
+            f"🎁 Sovrin: <b>25 Starsli Telegram Gift ⭐️🎁</b>\n"
             f"🆔 ID: <code>{champ['user_id']}</code>"
         )
         try:
