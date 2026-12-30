@@ -179,6 +179,61 @@ def init_db() -> None:
                 )
                 """,
             )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_battle_sessions (
+                    id SERIAL PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    round_num INTEGER NOT NULL DEFAULT 0,
+                    reg_ends_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_battle_players (
+                    id SERIAL PRIMARY KEY,
+                    battle_id INTEGER NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    full_name TEXT NOT NULL,
+                    username TEXT,
+                    eliminated INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(battle_id, user_id)
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_battle_matches (
+                    id SERIAL PRIMARY KEY,
+                    battle_id INTEGER NOT NULL,
+                    round_num INTEGER NOT NULL,
+                    p1_id BIGINT NOT NULL,
+                    p1_name TEXT NOT NULL,
+                    p2_id BIGINT NOT NULL,
+                    p2_name TEXT NOT NULL,
+                    channel_message_id BIGINT,
+                    winner_id BIGINT,
+                    is_active INTEGER NOT NULL DEFAULT 1
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_battle_votes (
+                    id SERIAL PRIMARY KEY,
+                    match_id INTEGER NOT NULL,
+                    voter_id BIGINT NOT NULL,
+                    voted_for_id BIGINT NOT NULL,
+                    UNIQUE(match_id, voter_id)
+                )
+                """,
+            )
             if not _fetchone(conn, "SELECT 1 FROM gift_meta WHERE key = ?", ("restored_initial_6",)):
                 seed_now = "2026-12-29T23:00:00"
                 seed_users = [
@@ -295,6 +350,61 @@ def init_db() -> None:
                     invited_user_id INTEGER NOT NULL,
                     created_at TEXT NOT NULL,
                     UNIQUE(sprint_id, invited_user_id)
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_battle_sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    status TEXT NOT NULL,
+                    round_num INTEGER NOT NULL DEFAULT 0,
+                    reg_ends_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_battle_players (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    battle_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    full_name TEXT NOT NULL,
+                    username TEXT,
+                    eliminated INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(battle_id, user_id)
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_battle_matches (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    battle_id INTEGER NOT NULL,
+                    round_num INTEGER NOT NULL,
+                    p1_id INTEGER NOT NULL,
+                    p1_name TEXT NOT NULL,
+                    p2_id INTEGER NOT NULL,
+                    p2_name TEXT NOT NULL,
+                    channel_message_id INTEGER,
+                    winner_id INTEGER,
+                    is_active INTEGER NOT NULL DEFAULT 1
+                )
+                """,
+            )
+            _execute(
+                conn,
+                """
+                CREATE TABLE IF NOT EXISTS gift_battle_votes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    match_id INTEGER NOT NULL,
+                    voter_id INTEGER NOT NULL,
+                    voted_for_id INTEGER NOT NULL,
+                    UNIQUE(match_id, voter_id)
                 )
                 """,
             )
@@ -681,6 +791,187 @@ def get_user_sprint_score(sprint_id: int, user_id: int) -> int:
 
 
 # ==============================================================================
+# ⚔️ BATTLE (1v1 OVOZ BERISH) FUNKSIYALARI
+# ==============================================================================
+def get_active_battle() -> Optional[dict]:
+    with get_conn() as conn:
+        return _fetchone(
+            conn,
+            "SELECT * FROM gift_battle_sessions WHERE status != 'finished' ORDER BY id DESC LIMIT 1",
+        )
+
+
+def start_battle_session(reg_minutes: int = 60) -> dict:
+    now = datetime.now()
+    reg_ends = now + timedelta(minutes=reg_minutes)
+    now_str = now.isoformat(timespec="seconds")
+    ends_str = reg_ends.isoformat(timespec="seconds")
+    with get_conn() as conn:
+        _execute(conn, "UPDATE gift_battle_sessions SET status = 'finished' WHERE status != 'finished'")
+        cur = conn.cursor()
+        if USE_PG:
+            cur.execute(
+                "INSERT INTO gift_battle_sessions (status, round_num, reg_ends_at, created_at) VALUES ('registration', 0, %s, %s) RETURNING id",
+                (ends_str, now_str),
+            )
+            bid = int(cur.fetchone()["id"])
+        else:
+            cur.execute(
+                "INSERT INTO gift_battle_sessions (status, round_num, reg_ends_at, created_at) VALUES ('registration', 0, ?, ?)",
+                (ends_str, now_str),
+            )
+            bid = int(cur.lastrowid)
+        conn.commit()
+    return {"id": bid, "status": "registration", "round_num": 0, "reg_ends_at": ends_str, "created_at": now_str}
+
+
+def add_battle_player(battle_id: int, user_id: int, full_name: str, username: Optional[str]) -> bool:
+    with get_conn() as conn:
+        exists = _fetchone(
+            conn,
+            "SELECT 1 FROM gift_battle_players WHERE battle_id = ? AND user_id = ?",
+            (battle_id, user_id),
+        )
+        if exists:
+            return False
+        _execute(
+            conn,
+            "INSERT INTO gift_battle_players (battle_id, user_id, full_name, username, eliminated) VALUES (?, ?, ?, ?, 0)",
+            (battle_id, user_id, full_name, username),
+        )
+        conn.commit()
+        return True
+
+
+def get_battle_players(battle_id: int, only_alive: bool = False) -> list[dict]:
+    with get_conn() as conn:
+        sql = "SELECT * FROM gift_battle_players WHERE battle_id = ?"
+        if only_alive:
+            sql += " AND eliminated = 0"
+        sql += " ORDER BY id ASC"
+        return _fetchall(conn, sql, (battle_id,))
+
+
+def create_battle_match(
+    battle_id: int,
+    round_num: int,
+    p1_id: int,
+    p1_name: str,
+    p2_id: int,
+    p2_name: str,
+) -> int:
+    with get_conn() as conn:
+        cur = conn.cursor()
+        if USE_PG:
+            cur.execute(
+                """
+                INSERT INTO gift_battle_matches (battle_id, round_num, p1_id, p1_name, p2_id, p2_name, is_active)
+                VALUES (%s, %s, %s, %s, %s, %s, 1) RETURNING id
+                """,
+                (battle_id, round_num, p1_id, p1_name, p2_id, p2_name),
+            )
+            mid = int(cur.fetchone()["id"])
+        else:
+            cur.execute(
+                """
+                INSERT INTO gift_battle_matches (battle_id, round_num, p1_id, p1_name, p2_id, p2_name, is_active)
+                VALUES (?, ?, ?, ?, ?, ?, 1)
+                """,
+                (battle_id, round_num, p1_id, p1_name, p2_id, p2_name),
+            )
+            mid = int(cur.lastrowid)
+        conn.commit()
+        return mid
+
+
+def set_battle_match_message(match_id: int, message_id: int) -> None:
+    with get_conn() as conn:
+        _execute(
+            conn,
+            "UPDATE gift_battle_matches SET channel_message_id = ? WHERE id = ?",
+            (message_id, match_id),
+        )
+        conn.commit()
+
+
+def get_battle_match(match_id: int) -> Optional[dict]:
+    with get_conn() as conn:
+        return _fetchone(conn, "SELECT * FROM gift_battle_matches WHERE id = ?", (match_id,))
+
+
+def get_battle_round_matches(battle_id: int, round_num: int) -> list[dict]:
+    with get_conn() as conn:
+        return _fetchall(
+            conn,
+            "SELECT * FROM gift_battle_matches WHERE battle_id = ? AND round_num = ? ORDER BY id ASC",
+            (battle_id, round_num),
+        )
+
+
+def get_match_vote_counts(match_id: int, p1_id: int, p2_id: int) -> tuple[int, int]:
+    with get_conn() as conn:
+        r1 = _fetchone(
+            conn,
+            "SELECT COUNT(*) AS cnt FROM gift_battle_votes WHERE match_id = ? AND voted_for_id = ?",
+            (match_id, p1_id),
+        )
+        r2 = _fetchone(
+            conn,
+            "SELECT COUNT(*) AS cnt FROM gift_battle_votes WHERE match_id = ? AND voted_for_id = ?",
+            (match_id, p2_id),
+        )
+        return int(r1["cnt"]) if r1 else 0, int(r2["cnt"]) if r2 else 0
+
+
+def cast_battle_vote(match_id: int, voter_id: int, voted_for_id: int) -> bool:
+    with get_conn() as conn:
+        existing = _fetchone(
+            conn,
+            "SELECT 1 FROM gift_battle_votes WHERE match_id = ? AND voter_id = ?",
+            (match_id, voter_id),
+        )
+        if existing:
+            return False
+        _execute(
+            conn,
+            "INSERT INTO gift_battle_votes (match_id, voter_id, voted_for_id) VALUES (?, ?, ?)",
+            (match_id, voter_id, voted_for_id),
+        )
+        conn.commit()
+        return True
+
+
+def update_battle_state(battle_id: int, status: str, round_num: int) -> None:
+    with get_conn() as conn:
+        _execute(
+            conn,
+            "UPDATE gift_battle_sessions SET status = ?, round_num = ? WHERE id = ?",
+            (status, round_num, battle_id),
+        )
+        conn.commit()
+
+
+def eliminate_battle_player(battle_id: int, user_id: int) -> None:
+    with get_conn() as conn:
+        _execute(
+            conn,
+            "UPDATE gift_battle_players SET eliminated = 1 WHERE battle_id = ? AND user_id = ?",
+            (battle_id, user_id),
+        )
+        conn.commit()
+
+
+def close_battle_match(match_id: int, winner_id: int) -> None:
+    with get_conn() as conn:
+        _execute(
+            conn,
+            "UPDATE gift_battle_matches SET winner_id = ?, is_active = 0 WHERE id = ?",
+            (winner_id, match_id),
+        )
+        conn.commit()
+
+
+# ==============================================================================
 # 🔐 MAJBURIY OBUNA TEKSHIRUVI
 # ==============================================================================
 def build_channel_url(channel: str, custom_link: str) -> str:
@@ -691,19 +982,23 @@ def build_channel_url(channel: str, custom_link: str) -> str:
     return "https://t.me/"
 
 
-async def is_user_subscribed(bot: Bot, user_id: int) -> bool:
+async def is_subscribed_to_channel(bot: Bot, user_id: int, channel: str) -> bool:
     allowed_statuses = {
         ChatMemberStatus.MEMBER,
         ChatMemberStatus.ADMINISTRATOR,
         ChatMemberStatus.CREATOR,
     }
+    try:
+        member = await bot.get_chat_member(chat_id=channel, user_id=user_id)
+        return member.status in allowed_statuses
+    except (TelegramBadRequest, TelegramForbiddenError) as e:
+        logger.error("Kanalni tekshirishda xatolik (%s): %s", channel, e)
+        return False
+
+
+async def is_user_subscribed(bot: Bot, user_id: int) -> bool:
     for channel in (KANAL_1, KANAL_2):
-        try:
-            member = await bot.get_chat_member(chat_id=channel, user_id=user_id)
-            if member.status not in allowed_statuses:
-                return False
-        except (TelegramBadRequest, TelegramForbiddenError) as e:
-            logger.error("Kanalni tekshirishda xatolik (%s): %s", channel, e)
+        if not await is_subscribed_to_channel(bot, user_id, channel):
             return False
     return True
 
@@ -785,6 +1080,12 @@ def admin_panel_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(
                     text="⚡ 1 soatlik Odam Qo'shish Konkursi",
                     callback_data="admin_sprint_menu",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⚔️ Battle (1v1 Ovoz Berish)",
+                    callback_data="admin_battle_menu",
                 )
             ],
             [
@@ -1045,6 +1346,11 @@ async def send_add_contest_card(bot: Bot, chat_id: int, user_id: int) -> None:
 async def cmd_start(message: Message, command: CommandObject, bot: Bot) -> None:
     user = message.from_user
     if not user:
+        return
+
+    if command.args == "battle":
+        await handle_battle_join(bot, user.id, user.username, user.full_name, message.chat.id)
+        await message.answer("📱 Asosiy menyu:", reply_markup=main_menu_keyboard(user.id))
         return
 
     if command.args == "add_contest":
@@ -1563,6 +1869,368 @@ async def sprint_watcher_loop(bot: Bot) -> None:
         await asyncio.sleep(10)
 
 
+# --- 0.7. Battle (1v1 Ovoz Berish) ---
+def battle_match_keyboard(match_id: int, p1_id: int, p1_name: str, p2_id: int, p2_name: str, v1: int, v2: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=f"🔵 {p1_name[:22]} — {v1} ovoz",
+                    callback_data=f"bvote:{match_id}:{p1_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"🔴 {p2_name[:22]} — {v2} ovoz",
+                    callback_data=f"bvote:{match_id}:{p2_id}",
+                )
+            ],
+        ]
+    )
+
+
+async def handle_battle_join(
+    bot: Bot,
+    user_id: int,
+    username: Optional[str],
+    full_name: str,
+    chat_id: int,
+) -> None:
+    battle = get_active_battle()
+    if not battle or battle["status"] != "registration":
+        await bot.send_message(
+            chat_id=chat_id,
+            text="⏳ Hozir Battle ro'yxatga olish ochiq emas.",
+        )
+        return
+
+    if not await is_user_subscribed(bot, user_id):
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                "⚔️ <b>Battle'da qatnashish uchun avval 2 ta kanalga obuna bo'ling!</b>\n\n"
+                "Obuna bo'lgach, <b>«✅ Obunani tekshirish»</b> tugmasini bosing va yana Battle tugmasini bosing:"
+            ),
+            reply_markup=subscribe_keyboard(),
+        )
+        return
+
+    if not get_user(user_id):
+        register_user_and_process_referral(user_id, username, full_name, None)
+
+    added = add_battle_player(battle["id"], user_id, full_name, username)
+    players = get_battle_players(battle["id"])
+    if added:
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"✅ <b>Tabriklaymiz, {html.escape(full_name)}!</b>\n\n"
+                "Siz <b>⚔️ Battle</b> qatnashchilari ro'yxatiga qo'shildingiz!\n"
+                f"👥 Jami qatnashchilar: <b>{len(players)} nafar</b>\n\n"
+                "⏳ Ro'yxatga olish tugagach, 2 tadan juftliklarga bo'linib ovoz berish boshlanadi!"
+            ),
+        )
+    else:
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"ℹ️ Siz allaqachon <b>⚔️ Battle</b> ro'yxatidasiz!\n"
+                f"👥 Jami qatnashchilar: <b>{len(players)} nafar</b>"
+            ),
+        )
+
+
+@router.callback_query(F.data.startswith("bvote:"))
+async def cb_battle_vote(callback: CallbackQuery, bot: Bot) -> None:
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3:
+        return
+    match_id = int(parts[1])
+    voted_for_id = int(parts[2])
+    voter_id = callback.from_user.id
+
+    match = get_battle_match(match_id)
+    if not match or not match["is_active"]:
+        await callback.answer("⏳ Bu jang allaqachon yakunlangan!", show_alert=True)
+        return
+
+    # Faqat @starsnft1market (KANAL_2) ga obuna bo'lganlar ovoz bera oladi!
+    if not await is_subscribed_to_channel(bot, voter_id, KANAL_2):
+        await callback.answer(
+            f"❌ Ovoz berish uchun avval {KANAL_2} kanaliga obuna bo'ling!",
+            show_alert=True,
+        )
+        return
+
+    ok = cast_battle_vote(match_id, voter_id, voted_for_id)
+    if not ok:
+        await callback.answer("ℹ️ Siz bu juftlikda allaqachon ovoz bergansiz!", show_alert=True)
+        return
+
+    v1, v2 = get_match_vote_counts(match_id, match["p1_id"], match["p2_id"])
+    await callback.answer("✅ Ovozingiz qabul qilindi!")
+    if callback.message:
+        try:
+            await callback.message.edit_reply_markup(
+                reply_markup=battle_match_keyboard(
+                    match_id,
+                    match["p1_id"],
+                    match["p1_name"],
+                    match["p2_id"],
+                    match["p2_name"],
+                    v1,
+                    v2,
+                )
+            )
+        except TelegramBadRequest:
+            pass
+
+
+@router.callback_query(F.data == "admin_battle_menu")
+async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await callback.answer()
+    battle = get_active_battle()
+    if not battle:
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="▶️ Battle ro'yxatga olishni boshlash (1 soat)", callback_data="admin_battle_start_reg")],
+                [InlineKeyboardButton(text="🔙 Orqaga", callback_data="admin_cancel")],
+            ]
+        )
+        if callback.message:
+            await callback.message.edit_text(
+                "⚔️ <b>BATTLE (1v1 OVOZ BERISH)</b>\n\n"
+                "1. 1 soat davomida qatnashchilar yig'iladi (2 ta kanal obunasi tekshiriladi).\n"
+                "2. Keyin qatnashchilar 2 tadan juftlikka bo'linib, kanalda ovoz berish boshlanadi.\n"
+                f"3. Ovoz berishda faqat <b>{KANAL_2}</b> obunachilari ovoz bera oladi!",
+                reply_markup=kb,
+            )
+        return
+
+    if battle["status"] == "registration":
+        players = get_battle_players(battle["id"])
+        ends = datetime.fromisoformat(battle["reg_ends_at"])
+        rem_sec = max(0, int((ends - datetime.now()).total_seconds()))
+        mins, secs = divmod(rem_sec, 60)
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text=f"📢 {KANAL_2} ga qatnashish postini tashlash", callback_data="admin_battle_post_reg")],
+                [InlineKeyboardButton(text="⚔️ Hoziroq janglarni boshlash (1-raund)", callback_data="admin_battle_launch_round")],
+                [InlineKeyboardButton(text="🔄 Yangilash", callback_data="admin_battle_menu")],
+                [InlineKeyboardButton(text="🛑 Bekor qilish / Tugatish", callback_data="admin_battle_finish")],
+            ]
+        )
+        if callback.message:
+            await callback.message.edit_text(
+                "⚔️ <b>BATTLE: RO'YXATGA OLISH KETMOQDA</b>\n\n"
+                f"⏳ Qolgan vaqt: <b>{mins:02d} daq {secs:02d} son</b>\n"
+                f"👥 Yig'ilgan qatnashchilar: <b>{len(players)} nafar</b>",
+                reply_markup=kb,
+            )
+        return
+
+    # status == 'fighting'
+    round_num = battle["round_num"]
+    matches = get_battle_round_matches(battle["id"], round_num)
+    lines = [f"⚔️ <b>BATTLE: {round_num}-RAUND NATIJALARI</b>\n"]
+    for m in matches:
+        v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
+        lines.append(f"• {html.escape(m['p1_name'])} (<b>{v1}</b>) vs {html.escape(m['p2_name'])} (<b>{v2}</b>)")
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🔄 Natijalarni yangilash", callback_data="admin_battle_menu")],
+            [InlineKeyboardButton(text="🏁 Raundni yakunlash → Keyingi raund", callback_data="admin_battle_next_round")],
+            [InlineKeyboardButton(text="🛑 Battle'ni tugatish", callback_data="admin_battle_finish")],
+        ]
+    )
+    if callback.message:
+        await callback.message.edit_text("\n".join(lines), reply_markup=kb)
+
+
+@router.callback_query(F.data == "admin_battle_start_reg")
+async def cb_admin_battle_start_reg(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    start_battle_session(60)
+    await callback.answer("Battle ro'yxatga olish boshlandi!")
+    await cb_admin_battle_menu(callback)
+
+
+@router.callback_query(F.data == "admin_battle_post_reg")
+async def cb_admin_battle_post_reg(callback: CallbackQuery, bot: Bot) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    bot_info = await bot.get_me()
+    deep_link = f"https://t.me/{bot_info.username}?start=battle"
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="⚔️ Battle'da qatnashish", url=deep_link)]
+        ]
+    )
+    try:
+        await bot.send_message(
+            chat_id=KANAL_2,
+            text=(
+                "⚔️ <b>KATTA BATTLE TURNIRI BOSHLANMOQDA!</b> 🔥\n\n"
+                "⏳ <b>1 soat</b> davomida qatnashchilar yig'iladi, so'ngra "
+                "<b>2 tadan (1v1) Battle</b> boshlanadi! Eng ko'p ovoz yig'gan g'olib bo'ladi! 🏆\n\n"
+                "👇 Qatnashish uchun pastdagi tugmani bosing:"
+            ),
+            reply_markup=kb,
+        )
+        await callback.answer(f"✅ {KANAL_2} ga tashlandi!", show_alert=True)
+    except Exception as e:
+        await callback.answer(f"❌ Xatolik: {e}", show_alert=True)
+
+
+async def launch_battle_round(bot: Bot, battle_id: int, round_num: int) -> tuple[bool, str]:
+    alive = get_battle_players(battle_id, only_alive=True)
+    if len(alive) == 1:
+        champ = alive[0]
+        update_battle_state(battle_id, "finished", round_num)
+        uname = f"@{champ['username']}" if champ["username"] else "username yo'q"
+        msg = (
+            f"🏆 <b>BATTLE CHEMPIONI ANIQLANDI!</b>\n\n"
+            f"🥇 G'olib: <b>{html.escape(champ['full_name'])}</b> ({uname})\n"
+            f"🆔 ID: <code>{champ['user_id']}</code>"
+        )
+        try:
+            await bot.send_message(chat_id=KANAL_2, text=msg)
+        except Exception:
+            pass
+        return False, msg
+
+    if len(alive) < 2:
+        update_battle_state(battle_id, "finished", round_num)
+        return False, "😔 Battle uchun yetarli qatnashchi yo'q (kamida 2 kishi kerak)."
+
+    random.shuffle(alive)
+    update_battle_state(battle_id, "fighting", round_num)
+
+    try:
+        await bot.send_message(
+            chat_id=KANAL_2,
+            text=(
+                f"⚔️ <b>BATTLE {round_num}-RAUND BOSHLANDI!</b>\n\n"
+                f"📊 Juftliklarga ovoz bering! (Faqat <b>{KANAL_2}</b> obunachilari ovoz bera oladi)"
+            ),
+        )
+    except Exception:
+        pass
+
+    for i in range(0, len(alive) - 1, 2):
+        p1 = alive[i]
+        p2 = alive[i + 1]
+        p1_label = p1["full_name"]
+        p2_label = p2["full_name"]
+        mid = create_battle_match(
+            battle_id, round_num, p1["user_id"], p1_label, p2["user_id"], p2_label
+        )
+        p1_tag = f"@{p1['username']}" if p1["username"] else html.escape(p1_label)
+        p2_tag = f"@{p2['username']}" if p2["username"] else html.escape(p2_label)
+        try:
+            sent_msg = await bot.send_message(
+                chat_id=KANAL_2,
+                text=(
+                    f"⚔️ <b>{round_num}-raund | Jang #{(i // 2) + 1}</b>\n\n"
+                    f"🔵 <b>{html.escape(p1_label)}</b> ({p1_tag})\n"
+                    f"        🆚\n"
+                    f"🔴 <b>{html.escape(p2_label)}</b> ({p2_tag})\n\n"
+                    f"👇 O'zingiz yoqtirgan qatnashchiga ovoz bering!"
+                ),
+                reply_markup=battle_match_keyboard(mid, p1["user_id"], p1_label, p2["user_id"], p2_label, 0, 0),
+            )
+            set_battle_match_message(mid, sent_msg.message_id)
+        except Exception as e:
+            logger.error("Battle post yuborishda xatolik: %s", e)
+        await asyncio.sleep(0.2)
+
+    if len(alive) % 2 == 1:
+        lucky = alive[-1]
+        try:
+            await bot.send_message(
+                chat_id=KANAL_2,
+                text=f"🍀 <b>{html.escape(lucky['full_name'])}</b> juftsiz qolgani uchun keyingi raundga avtomatik o'tdi!",
+            )
+        except Exception:
+            pass
+
+    return True, f"✅ {round_num}-raund {KANAL_2} kanalida boshlandi!"
+
+
+@router.callback_query(F.data == "admin_battle_launch_round")
+async def cb_admin_battle_launch_round(callback: CallbackQuery, bot: Bot) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    battle = get_active_battle()
+    if not battle:
+        await callback.answer("Faol Battle yo'q.", show_alert=True)
+        return
+    await callback.answer("Raund boshlanmoqda...")
+    _, info = await launch_battle_round(bot, battle["id"], 1)
+    await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
+
+
+@router.callback_query(F.data == "admin_battle_next_round")
+async def cb_admin_battle_next_round(callback: CallbackQuery, bot: Bot) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    battle = get_active_battle()
+    if not battle or battle["status"] != "fighting":
+        await callback.answer("Faol raund yo'q.", show_alert=True)
+        return
+    await callback.answer("Natijalar hisoblanmoqda...")
+
+    matches = get_battle_round_matches(battle["id"], battle["round_num"])
+    for m in matches:
+        v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
+        if v1 > v2:
+            winner_id, loser_id = m["p1_id"], m["p2_id"]
+        elif v2 > v1:
+            winner_id, loser_id = m["p2_id"], m["p1_id"]
+        else:
+            winner_id, loser_id = random.choice([(m["p1_id"], m["p2_id"]), (m["p2_id"], m["p1_id"])])
+        close_battle_match(m["id"], winner_id)
+        eliminate_battle_player(battle["id"], loser_id)
+
+    _, info = await launch_battle_round(bot, battle["id"], battle["round_num"] + 1)
+    await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
+
+
+@router.callback_query(F.data == "admin_battle_finish")
+async def cb_admin_battle_finish(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    battle = get_active_battle()
+    if battle:
+        update_battle_state(battle["id"], "finished", battle["round_num"])
+    await callback.answer("Battle yakunlandi!", show_alert=True)
+    if callback.message:
+        await callback.message.edit_text("🛑 Battle yakunlandi.", reply_markup=admin_panel_keyboard())
+
+
+async def battle_watcher_loop(bot: Bot) -> None:
+    while True:
+        try:
+            battle = get_active_battle()
+            if battle and battle["status"] == "registration":
+                ends = datetime.fromisoformat(battle["reg_ends_at"])
+                if datetime.now() >= ends:
+                    _, info = await launch_battle_round(bot, battle["id"], 1)
+                    await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
+        except Exception as e:
+            logger.error("Battle watcher xatosi: %s", e)
+        await asyncio.sleep(10)
+
+
 # --- 1. Rassilka (Broadcast) ---
 @router.callback_query(F.data == "admin_broadcast")
 async def cb_admin_broadcast(callback: CallbackQuery, state: FSMContext) -> None:
@@ -1777,11 +2445,13 @@ async def main() -> None:
     await bot.delete_webhook(drop_pending_updates=True)
     reminder_task = asyncio.create_task(reminder_loop(bot))
     sprint_task = asyncio.create_task(sprint_watcher_loop(bot))
+    battle_task = asyncio.create_task(battle_watcher_loop(bot))
     try:
         await dp.start_polling(bot)
     finally:
         reminder_task.cancel()
         sprint_task.cancel()
+        battle_task.cancel()
 
 
 if __name__ == "__main__":
