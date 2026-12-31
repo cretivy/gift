@@ -10,7 +10,11 @@ export default {
     headers.set("X-Forwarded-Host", url.host);
     headers.set("X-Forwarded-Proto", "https");
 
-    // WebSocket va oddiy HTTP/HTTPS so'rovlarini to'g'ridan-to'g'ri yo'naltirish
+    const tgInitData = request.headers.get("X-Telegram-Init-Data");
+    if (tgInitData) {
+      headers.set("X-Telegram-Init-Data", tgInitData);
+    }
+
     const init = {
       method: request.method,
       headers,

@@ -59,11 +59,14 @@ function playTick() {
 }
 
 async function api(path, method = "GET", body = null) {
+  const initData = tg?.initData || "";
+  const sep = path.includes("?") ? "&" : "?";
+  const urlWithFallback = initData ? `${path}${sep}init_data=${encodeURIComponent(initData)}` : path;
   const headers = {
     "Content-Type": "application/json",
-    "X-Telegram-Init-Data": tg?.initData || "",
+    "X-Telegram-Init-Data": initData,
   };
-  const res = await fetch(path, {
+  const res = await fetch(urlWithFallback, {
     method,
     headers,
     body: body ? JSON.stringify(body) : null,

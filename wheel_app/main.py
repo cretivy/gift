@@ -32,7 +32,7 @@ from aiogram.types import (
     PreCheckoutQuery,
     WebAppInfo,
 )
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -387,8 +387,11 @@ async def serve_index():
 
 
 @app.get("/api/me")
-async def api_me(x_telegram_init_data: str = Header(default="")):
-    tg_user = verify_telegram_init_data(x_telegram_init_data)
+async def api_me(
+    x_telegram_init_data: str = Header(default=""),
+    init_data: str = Query(default=""),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data or init_data)
     uid = int(tg_user["id"])
     full_name = " ".join(filter(None, [tg_user.get("first_name"), tg_user.get("last_name")])) or "Foydalanuvchi"
     user = ensure_user(uid, full_name, tg_user.get("username"))
@@ -437,8 +440,11 @@ def _run_fair_spin(user_id: int, cost_label: str) -> tuple[int, int]:
 
 
 @app.post("/api/spin/coin")
-async def api_spin_coin(x_telegram_init_data: str = Header(default="")):
-    tg_user = verify_telegram_init_data(x_telegram_init_data)
+async def api_spin_coin(
+    x_telegram_init_data: str = Header(default=""),
+    init_data: str = Query(default=""),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data or init_data)
     uid = int(tg_user["id"])
 
     if not await is_user_subscribed(uid):
@@ -467,8 +473,11 @@ async def api_spin_coin(x_telegram_init_data: str = Header(default="")):
 
 
 @app.post("/api/spin/stars-invoice")
-async def api_create_stars_invoice(x_telegram_init_data: str = Header(default="")):
-    tg_user = verify_telegram_init_data(x_telegram_init_data)
+async def api_create_stars_invoice(
+    x_telegram_init_data: str = Header(default=""),
+    init_data: str = Query(default=""),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data or init_data)
     uid = int(tg_user["id"])
     payment_id = f"spin_{uid}_{uuid.uuid4().hex[:12]}"
 
@@ -498,8 +507,9 @@ class PaidSpinRequest(BaseModel):
 async def api_spin_stars_execute(
     body: PaidSpinRequest,
     x_telegram_init_data: str = Header(default=""),
+    init_data: str = Query(default=""),
 ):
-    tg_user = verify_telegram_init_data(x_telegram_init_data)
+    tg_user = verify_telegram_init_data(x_telegram_init_data or init_data)
     uid = int(tg_user["id"])
 
     # Successful payment update webhook/polling orqali kelishini qisqa kutish
@@ -535,8 +545,11 @@ async def api_spin_stars_execute(
 
 
 @app.post("/api/withdraw")
-async def api_withdraw(x_telegram_init_data: str = Header(default="")):
-    tg_user = verify_telegram_init_data(x_telegram_init_data)
+async def api_withdraw(
+    x_telegram_init_data: str = Header(default=""),
+    init_data: str = Query(default=""),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data or init_data)
     uid = int(tg_user["id"])
 
     with get_conn() as conn:

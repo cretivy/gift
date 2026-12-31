@@ -1063,7 +1063,7 @@ def subscribe_keyboard() -> InlineKeyboardMarkup:
 # ==============================================================================
 def main_menu_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     keyboard = [
-        [KeyboardButton(text="🎡 Omad Charxpalagi", web_app=WebAppInfo(url=WHEEL_APP_URL))],
+        [KeyboardButton(text="🎡 Omad Charxpalagi")],
         [KeyboardButton(text="🎁 Tanlovda qatnashish")],
         [
             KeyboardButton(text="🎟 Mening biletlarim"),
@@ -1467,6 +1467,24 @@ async def cb_start_participate(callback: CallbackQuery, bot: Bot) -> None:
         username=user.username,
         full_name=user.full_name,
         chat_id=user.id,
+    )
+
+
+@router.message(F.text == "🎡 Omad Charxpalagi")
+async def menu_open_wheel_app(message: Message) -> None:
+    await message.answer(
+        "🎡 <b>Omad Charxpalagi & Telegram Stars</b>\n\n"
+        "O‘yinni ochish uchun pastdagi tugmani bosing 👇",
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text="🎡 Omad Charxpalagini ochish",
+                        web_app=WebAppInfo(url=WHEEL_APP_URL),
+                    )
+                ]
+            ]
+        ),
     )
 
 
