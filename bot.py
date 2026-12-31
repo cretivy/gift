@@ -27,7 +27,9 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     KeyboardButton,
     Message,
+    PreCheckoutQuery,
     ReplyKeyboardMarkup,
+    WebAppInfo,
 )
 
 # ==============================================================================
@@ -45,6 +47,7 @@ KANAL_2_LINK = os.getenv("KANAL_2_LINK", "")
 
 DB_PATH = os.getenv("DB_PATH", "giveaway.db")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
+WHEEL_APP_URL = os.getenv("WHEEL_APP_URL", "https://gift-bot-production-024004d3.up.railway.app")
 
 # Tanlov shartlari va sovrinlar matni (xohishingizga ko'ra tahrirlang)
 CONTEST_INFO_TEXT = (
@@ -1060,6 +1063,7 @@ def subscribe_keyboard() -> InlineKeyboardMarkup:
 # ==============================================================================
 def main_menu_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     keyboard = [
+        [KeyboardButton(text="🎡 Omad Charxpalagi", web_app=WebAppInfo(url=WHEEL_APP_URL))],
         [KeyboardButton(text="🎁 Tanlovda qatnashish")],
         [
             KeyboardButton(text="🎟 Mening biletlarim"),
@@ -1080,10 +1084,16 @@ def start_participate_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(
+                    text="🎡 Omad Charxpalagi (Mini App)",
+                    web_app=WebAppInfo(url=WHEEL_APP_URL),
+                )
+            ],
+            [
+                InlineKeyboardButton(
                     text="🎁 Tanlovda qatnashish",
                     callback_data="start_participate",
                 )
-            ]
+            ],
         ]
     )
 
@@ -1397,7 +1407,14 @@ async def cmd_start(message: Message, command: CommandObject, bot: Bot) -> None:
         return
 
     if command.args and command.args.isdigit():
-        save_pending_referral(user.id, int(command.args))
+        ref_id = int(command.args)
+        save_pending_referral(user.id, ref_id)
+        try:
+            from wheel_app.main import ensure_user as ensure_wheel_user
+
+            ensure_wheel_user(user.id, user.full_name, user.username, referrer_id=ref_id)
+        except Exception as e:
+            logger.warning("Wheel referal saqlashda xatolik: %s", e)
 
     await message.answer(
         f"👋 <b>Assalomu alaykum, {html.escape(user.full_name)}!</b>\n\n"
@@ -2450,6 +2467,25 @@ async def cb_admin_reset_execute(callback: CallbackQuery) -> None:
             "Endi yangi tanlovni noldan boshlashingiz mumkin.",
             reply_markup=admin_panel_keyboard(),
         )
+
+
+@router.pre_checkout_query()
+async def on_wheel_pre_checkout(query: PreCheckoutQuery) -> None:
+    await query.answer(ok=True)
+
+
+@router.message(F.successful_payment)
+async def on_wheel_successful_payment(message: Message) -> None:
+    sp = message.successful_payment
+    if not sp:
+        return
+    with get_conn() as conn:
+        _execute(
+            conn,
+            "UPDATE gift_wheel_payments SET paid = 1 WHERE payment_id = ?",
+            (sp.invoice_payload,),
+        )
+        conn.commit()
 
 
 # ==============================================================================
