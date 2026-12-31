@@ -286,6 +286,25 @@ def init_db() -> None:
                     "INSERT INTO gift_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
                     ("restored_log_139", "1"),
                 )
+            if not _fetchone(conn, "SELECT 1 FROM gift_meta WHERE key = ?", ("granted_oybekvcc",)):
+                oybek = _fetchone(
+                    conn,
+                    "SELECT user_id FROM gift_users WHERE LOWER(username) = ?",
+                    ("oybekvcc",),
+                )
+                if oybek:
+                    t_row = _fetchone(
+                        conn,
+                        "SELECT COUNT(*) AS cnt FROM gift_tickets WHERE user_id = ?",
+                        (oybek["user_id"],),
+                    )
+                    if t_row and int(t_row["cnt"]) == 0:
+                        _insert_ticket(conn, int(oybek["user_id"]), datetime.now().isoformat(timespec="seconds"))
+                _execute(
+                    conn,
+                    "INSERT INTO gift_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                    ("granted_oybekvcc", "1"),
+                )
         else:
             _execute(conn, "PRAGMA journal_mode=WAL;")
             _execute(
@@ -655,6 +674,26 @@ def get_all_user_ids() -> list[int]:
         return [int(r["user_id"]) for r in rows]
 
 
+def grant_ticket_to_user(identifier: str) -> tuple[bool, str, Optional[int], Optional[int]]:
+    ident = identifier.strip()
+    now = datetime.now().isoformat(timespec="seconds")
+    with get_conn() as conn:
+        if ident.isdigit():
+            user = _fetchone(conn, "SELECT user_id, full_name, username FROM gift_users WHERE user_id = ?", (int(ident),))
+        else:
+            uname = ident.lstrip("@").lower()
+            user = _fetchone(conn, "SELECT user_id, full_name, username FROM gift_users WHERE LOWER(username) = ?", (uname,))
+
+        if not user:
+            return False, "❌ Bu foydalanuvchi bazada topilmadi (avval botga /start bosgan bo'lishi kerak).", None, None
+
+        uid = int(user["user_id"])
+        ticket_id = _insert_ticket(conn, uid, now)
+        conn.commit()
+        uname_str = f"@{user['username']}" if user.get("username") else "username yo'q"
+        return True, f"✅ <b>{html.escape(user['full_name'])}</b> ({uname_str}) ga <b>#{ticket_id}</b> bilet berildi!", uid, ticket_id
+
+
 def draw_random_winners(count: int) -> list[dict]:
     """
     Bazadagi barcha biletlar orasidan tasodifiy N ta takrorlanmas g'olibni aniqlaydi.
@@ -667,7 +706,6 @@ def draw_random_winners(count: int) -> list[dict]:
             SELECT t.id AS ticket_id, u.user_id, u.username, u.full_name
             FROM gift_tickets t
             JOIN gift_users u ON u.user_id = t.user_id
-            WHERE (SELECT COUNT(*) FROM gift_users r WHERE r.referred_by = u.user_id) >= 2
             """,
         )
 
@@ -1120,6 +1158,12 @@ def admin_panel_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(
+                    text="🎟 Foydalanuvchiga bilet berish",
+                    callback_data="admin_grant_ticket",
+                )
+            ],
+            [
+                InlineKeyboardButton(
                     text="📢 Xabar yuborish (Rassilka)",
                     callback_data="admin_broadcast",
                 )
@@ -1151,6 +1195,7 @@ def cancel_inline_keyboard() -> InlineKeyboardMarkup:
 class AdminStates(StatesGroup):
     waiting_broadcast = State()
     waiting_winner_count = State()
+    waiting_ticket_target = State()
 
 
 # ==============================================================================
@@ -2318,6 +2363,42 @@ async def battle_watcher_loop(bot: Bot) -> None:
         except Exception as e:
             logger.error("Battle watcher xatosi: %s", e)
         await asyncio.sleep(10)
+
+
+@router.callback_query(F.data == "admin_grant_ticket")
+async def cb_admin_grant_ticket(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await state.set_state(AdminStates.waiting_ticket_target)
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_text(
+            "🎟 <b>FOYDALANUVCHIGA BILET BERISH</b>\n\n"
+            "Bilet bermoqchi bo'lgan foydalanuvchining <code>@username</code> ini yoki <code>ID</code> raqamini yuboring (masalan: <code>@oybekvcc</code>):",
+            reply_markup=cancel_inline_keyboard(),
+        )
+
+
+@router.message(AdminStates.waiting_ticket_target)
+async def process_admin_grant_ticket(message: Message, state: FSMContext, bot: Bot) -> None:
+    if not message.from_user or message.from_user.id != ADMIN_ID:
+        return
+    text = (message.text or "").strip()
+    if not text:
+        await message.answer("Iltimos, @username yoki ID raqam yuboring.", reply_markup=cancel_inline_keyboard())
+        return
+    await state.clear()
+    ok, info, uid, ticket_id = grant_ticket_to_user(text)
+    await message.answer(info, reply_markup=admin_panel_keyboard())
+    if ok and uid and ticket_id:
+        try:
+            await bot.send_message(
+                chat_id=uid,
+                text=f"🎉 <b>Sizga admin tomonidan bonus bilet (#{ticket_id}) berildi!</b>",
+            )
+        except Exception:
+            pass
 
 
 # --- 1. Rassilka (Broadcast) ---
