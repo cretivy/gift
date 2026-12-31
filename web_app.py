@@ -6,7 +6,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import MenuButtonWebApp, WebAppInfo
+from aiogram.types import MenuButtonDefault
 from fastapi import FastAPI
 
 from bot import (
@@ -37,12 +37,7 @@ async def lifespan(_: FastAPI):
 
     await bot.delete_webhook(drop_pending_updates=True)
     try:
-        await bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(
-                text="🎡 Charxpalak",
-                web_app=WebAppInfo(url=WHEEL_APP_URL),
-            )
-        )
+        await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
     except Exception as e:
         logger.warning("Menu button o'rnatilmadi: %s", e)
     polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))

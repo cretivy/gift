@@ -1063,7 +1063,6 @@ def subscribe_keyboard() -> InlineKeyboardMarkup:
 # ==============================================================================
 def main_menu_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     keyboard = [
-        [KeyboardButton(text="🎡 Omad Charxpalagi")],
         [KeyboardButton(text="🎁 Tanlovda qatnashish")],
         [
             KeyboardButton(text="🎟 Mening biletlarim"),
@@ -1082,12 +1081,6 @@ def main_menu_keyboard(user_id: int) -> ReplyKeyboardMarkup:
 def start_participate_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="🎡 Omad Charxpalagi (Mini App)",
-                    web_app=WebAppInfo(url=WHEEL_APP_URL),
-                )
-            ],
             [
                 InlineKeyboardButton(
                     text="🎁 Tanlovda qatnashish",
