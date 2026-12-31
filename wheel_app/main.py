@@ -44,7 +44,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "BOT_TOKEN_SHU_YERGA")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "5021541734"))
 KANAL_1 = os.getenv("KANAL_1", "@satcrack")
 KANAL_2 = os.getenv("KANAL_2", "@starsnft1market")
-WEBAPP_URL = os.getenv("WEBAPP_URL", "https://your-domain.up.railway.app")
+WEBAPP_URL = os.getenv("WEBAPP_URL", "https://gift-bot-proxy.abdullayevakobir-1234.workers.dev")
 DB_PATH = os.getenv("WHEEL_DB_PATH", "wheel_game.db")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 DISABLE_POLLING = os.getenv("DISABLE_POLLING", "0") == "1"

@@ -47,7 +47,7 @@ KANAL_2_LINK = os.getenv("KANAL_2_LINK", "")
 
 DB_PATH = os.getenv("DB_PATH", "giveaway.db")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
-WHEEL_APP_URL = os.getenv("WHEEL_APP_URL", "https://gift-bot-production-024004d3.up.railway.app")
+WHEEL_APP_URL = os.getenv("WHEEL_APP_URL", "https://gift-bot-proxy.abdullayevakobir-1234.workers.dev")
 
 # Tanlov shartlari va sovrinlar matni (xohishingizga ko'ra tahrirlang)
 CONTEST_INFO_TEXT = (
