@@ -27,6 +27,7 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
+    LabeledPrice,
     Message,
     PreCheckoutQuery,
     ReplyKeyboardMarkup,
@@ -226,10 +227,14 @@ def init_db() -> None:
                     p2_name TEXT NOT NULL,
                     channel_message_id BIGINT,
                     winner_id BIGINT,
-                    is_active INTEGER NOT NULL DEFAULT 1
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    bonus_p1 INTEGER NOT NULL DEFAULT 0,
+                    bonus_p2 INTEGER NOT NULL DEFAULT 0
                 )
                 """,
             )
+            _execute(conn, "ALTER TABLE gift_battle_matches ADD COLUMN IF NOT EXISTS bonus_p1 INTEGER NOT NULL DEFAULT 0")
+            _execute(conn, "ALTER TABLE gift_battle_matches ADD COLUMN IF NOT EXISTS bonus_p2 INTEGER NOT NULL DEFAULT 0")
             _execute(
                 conn,
                 """
@@ -426,10 +431,17 @@ def init_db() -> None:
                     p2_name TEXT NOT NULL,
                     channel_message_id INTEGER,
                     winner_id INTEGER,
-                    is_active INTEGER NOT NULL DEFAULT 1
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    bonus_p1 INTEGER NOT NULL DEFAULT 0,
+                    bonus_p2 INTEGER NOT NULL DEFAULT 0
                 )
                 """,
             )
+            m_cols = [r["name"] for r in _fetchall(conn, "PRAGMA table_info(gift_battle_matches)")]
+            if "bonus_p1" not in m_cols:
+                _execute(conn, "ALTER TABLE gift_battle_matches ADD COLUMN bonus_p1 INTEGER NOT NULL DEFAULT 0")
+            if "bonus_p2" not in m_cols:
+                _execute(conn, "ALTER TABLE gift_battle_matches ADD COLUMN bonus_p2 INTEGER NOT NULL DEFAULT 0")
             _execute(
                 conn,
                 """
@@ -987,7 +999,29 @@ def get_match_vote_counts(match_id: int, p1_id: int, p2_id: int) -> tuple[int, i
             "SELECT COUNT(*) AS cnt FROM gift_battle_votes WHERE match_id = ? AND voted_for_id = ?",
             (match_id, p2_id),
         )
-        return int(r1["cnt"]) if r1 else 0, int(r2["cnt"]) if r2 else 0
+        m = _fetchone(
+            conn,
+            "SELECT bonus_p1, bonus_p2 FROM gift_battle_matches WHERE id = ?",
+            (match_id,),
+        )
+        b1 = int(m["bonus_p1"]) if m and m.get("bonus_p1") else 0
+        b2 = int(m["bonus_p2"]) if m and m.get("bonus_p2") else 0
+        return (int(r1["cnt"]) if r1 else 0) + b1, (int(r2["cnt"]) if r2 else 0) + b2
+
+
+def add_paid_battle_vote(match_id: int, target_player_id: int) -> bool:
+    with get_conn() as conn:
+        m = _fetchone(conn, "SELECT p1_id, p2_id, is_active FROM gift_battle_matches WHERE id = ?", (match_id,))
+        if not m or not m["is_active"]:
+            return False
+        if int(m["p1_id"]) == target_player_id:
+            _execute(conn, "UPDATE gift_battle_matches SET bonus_p1 = bonus_p1 + 1 WHERE id = ?", (match_id,))
+        elif int(m["p2_id"]) == target_player_id:
+            _execute(conn, "UPDATE gift_battle_matches SET bonus_p2 = bonus_p2 + 1 WHERE id = ?", (match_id,))
+        else:
+            return False
+        conn.commit()
+        return True
 
 
 def cast_battle_vote(match_id: int, voter_id: int, voted_for_id: int) -> bool:
@@ -2334,7 +2368,8 @@ def format_battle_match_text(
         f"🔵 <b>{html.escape(p1_label)}</b> ({p1_tag})\n"
         f"        🆚\n"
         f"🔴 <b>{html.escape(p2_label)}</b> ({p2_tag})\n\n"
-        f"👇 O'zingiz yoqtirgan qatnashchiga ovoz bering!"
+        f"👇 O'zingiz yoqtirgan qatnashchiga ovoz bering!\n"
+        f"💫 <i>Bot orqali qo'shimcha 1 ovoz = 10 ⭐️</i>"
         f"{timer_line}"
     )
 
@@ -2413,6 +2448,7 @@ async def launch_battle_round(
                     inline_keyboard=[
                         [InlineKeyboardButton(text="⚔️ Ovoz berish postiga o'tish", url=post_url)],
                         [InlineKeyboardButton(text="📤 Tanishlarga yuborish (Ovoz yig'ish)", url=share_url)],
+                        [InlineKeyboardButton(text="⭐️ +1 Ovoz sotib olish (10 ⭐️)", callback_data=f"buy_bvote:{mid}:{me_p['user_id']}")],
                     ]
                 )
                 try:
@@ -2607,6 +2643,7 @@ async def battle_watcher_loop(bot: Bot) -> None:
                                     inline_keyboard=[
                                         [InlineKeyboardButton(text="⚔️ Ovoz berish postiga o'tish", url=post_url)],
                                         [InlineKeyboardButton(text="📤 Tanishlarga yuborish", url=share_url)],
+                                        [InlineKeyboardButton(text="⭐️ +1 Ovoz sotib olish (10 ⭐️)", callback_data=f"buy_bvote:{m['id']}:{uid}")],
                                     ]
                                 )
                                 try:
@@ -2867,21 +2904,73 @@ async def cb_admin_reset_execute(callback: CallbackQuery) -> None:
         )
 
 
+@router.callback_query(F.data.startswith("buy_bvote:"))
+async def cb_buy_battle_vote(callback: CallbackQuery, bot: Bot) -> None:
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3:
+        return
+    match_id = int(parts[1])
+    target_id = int(parts[2])
+    match = get_battle_match(match_id)
+    if not match or not match["is_active"]:
+        await callback.answer("⏳ Bu raund allaqachon yakunlangan!", show_alert=True)
+        return
+
+    await callback.answer()
+    await bot.send_invoice(
+        chat_id=callback.from_user.id,
+        title="⚔️ Battle +1 Ovoz (Boost)",
+        description="Battle jangida o'zingizga +1 qo'shimcha ovoz qo'shish (10 Telegram Stars)",
+        payload=f"bvote_buy:{match_id}:{target_id}",
+        currency="XTR",
+        prices=[LabeledPrice(label="+1 Battle Ovoz", amount=10)],
+    )
+
+
 @router.pre_checkout_query()
 async def on_wheel_pre_checkout(query: PreCheckoutQuery) -> None:
     await query.answer(ok=True)
 
 
 @router.message(F.successful_payment)
-async def on_wheel_successful_payment(message: Message) -> None:
+async def on_wheel_successful_payment(message: Message, bot: Bot) -> None:
     sp = message.successful_payment
     if not sp:
         return
+    payload = sp.invoice_payload
+    if payload.startswith("bvote_buy:"):
+        parts = payload.split(":")
+        if len(parts) == 3:
+            match_id = int(parts[1])
+            target_id = int(parts[2])
+            if add_paid_battle_vote(match_id, target_id):
+                m = get_battle_match(match_id)
+                if m and m.get("channel_message_id"):
+                    v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
+                    try:
+                        await bot.edit_message_reply_markup(
+                            chat_id=KANAL_2,
+                            message_id=int(m["channel_message_id"]),
+                            reply_markup=battle_match_keyboard(
+                                m["id"],
+                                m["p1_id"],
+                                m["p1_name"],
+                                m["p2_id"],
+                                m["p2_name"],
+                                v1,
+                                v2,
+                            ),
+                        )
+                    except Exception:
+                        pass
+                await message.answer("✅ <b>To'lov qabul qilindi!</b> Battle hisobingizga <b>+1 ovoz</b> qo'shildi! ⭐️")
+        return
+
     with get_conn() as conn:
         _execute(
             conn,
             "UPDATE gift_wheel_payments SET paid = 1 WHERE payment_id = ?",
-            (sp.invoice_payload,),
+            (payload,),
         )
         conn.commit()
 
