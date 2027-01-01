@@ -2377,6 +2377,27 @@ async def launch_battle_round(
                 reply_markup=battle_match_keyboard(mid, p1["user_id"], p1_label, p2["user_id"], p2_label, 0, 0),
             )
             set_battle_match_message(mid, sent_msg.message_id)
+            channel_slug = KANAL_2.lstrip("@")
+            post_url = f"https://t.me/{channel_slug}/{sent_msg.message_id}" if KANAL_2.startswith("@") else build_channel_url(KANAL_2, KANAL_2_LINK)
+            post_kb = InlineKeyboardMarkup(
+                inline_keyboard=[[InlineKeyboardButton(text="⚔️ Ovoz berish postiga o'tish", url=post_url)]]
+            )
+            for me_p, opp_p in ((p1, p2), (p2, p1)):
+                try:
+                    await bot.send_message(
+                        chat_id=me_p["user_id"],
+                        text=(
+                            f"⚔️ <b>BATTLE {round_num}-RAUND BOSHLANDI!</b>\n\n"
+                            f"🎯 Sizning raqibingiz: <b>{html.escape(opp_p['full_name'])}</b>\n"
+                            f"⏱ Davomiyligi: <b>{dur_label}</b>\n"
+                            f"🎁 Sovrin: <b>25 Starsli Telegram Gift ⭐️</b>\n\n"
+                            f"📢 Tezda do'stlaringizga yuboring — ular <b>{KANAL_2}</b> ga obuna bo'lib sizga ovoz berishsin!"
+                        ),
+                        reply_markup=post_kb,
+                    )
+                except Exception:
+                    pass
+                await asyncio.sleep(0.05)
         except Exception as e:
             logger.error("Battle post yuborishda xatolik: %s", e)
         await asyncio.sleep(0.2)
@@ -2387,6 +2408,17 @@ async def launch_battle_round(
             await bot.send_message(
                 chat_id=KANAL_2,
                 text=f"🍀 <b>{html.escape(lucky['full_name'])}</b> juftsiz qolgani uchun keyingi raundga avtomatik o'tdi!",
+            )
+        except Exception:
+            pass
+        try:
+            await bot.send_message(
+                chat_id=lucky["user_id"],
+                text=(
+                    f"🍀 <b>Omadingiz keldi!</b>\n\n"
+                    f"Battle {round_num}-raundida juftsiz qolganingiz uchun "
+                    f"keyingi raundga avtomatik o'tdingiz!"
+                ),
             )
         except Exception:
             pass
