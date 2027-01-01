@@ -4,164 +4,180 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Omad Charxpalagi — Telegram Stars</title>
+  <title>Omad Charxpalagi &amp; Market</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
-  <div class="bg-glow bg-glow-1"></div>
-  <div class="bg-glow bg-glow-2"></div>
-
-  <!-- Confetti Canvas -->
+  <div class="ambient ambient-1"></div>
+  <div class="ambient ambient-2"></div>
   <canvas id="confetti-canvas"></canvas>
 
-  <!-- Top Header -->
-  <header class="top-bar glass-card">
+  <!-- Top Bar -->
+  <header class="top-bar">
     <div class="user-profile">
-      <img id="user-avatar" class="avatar" src="https://t.me/i/userpic/320/telegram.jpg" alt="Avatar" />
+      <div class="avatar-ring">
+        <img id="user-avatar" class="avatar" src="https://t.me/i/userpic/320/telegram.jpg" alt="Avatar" />
+      </div>
       <div class="user-meta">
         <span id="user-name" class="user-name">Yuklanmoqda...</span>
         <span id="user-id-badge" class="user-id">ID: —</span>
       </div>
     </div>
     <div class="balances">
-      <div class="balance-pill coin-pill">
-        <span>🪙</span>
+      <div class="pill coin-pill">
+        <span class="pill-ico">🪙</span>
         <strong id="coin-balance">0</strong>
       </div>
-      <div class="balance-pill star-pill">
-        <span>⭐️</span>
+      <div class="pill star-pill">
+        <span class="pill-ico">⭐️</span>
         <strong id="star-balance">0</strong>
       </div>
     </div>
   </header>
 
-  <!-- Main Content -->
   <main class="content">
-    <!-- TAB 1: GAME -->
+    <!-- TAB 1: O'YIN -->
     <section id="tab-game" class="tab-panel active">
-      <div class="hero-title">
-        <h1>Omad Charxpalagi</h1>
-        <p>Aylantiring va <span>+15 ⭐️ Stars</span> gacha yuting!</p>
+      <div class="hero">
+        <div class="hero-badge">🔥 OMAD CHARXPALAGI</div>
+        <h1>Aylantir va <span>+15 ⭐️</span> yut!</h1>
       </div>
 
-      <div class="wheel-wrapper">
-        <div class="wheel-pointer">▼</div>
-        <div class="wheel-outer-ring">
-          <canvas id="wheel-canvas" width="320" height="320"></canvas>
-          <div class="wheel-center-cap">💎</div>
+      <div class="wheel-stage">
+        <div class="pointer-wrap">
+          <div class="pointer-diamond">▼</div>
+        </div>
+        <div class="wheel-bezel" id="wheel-bezel">
+          <div class="wheel-bulbs" id="wheel-bulbs"></div>
+          <canvas id="wheel-canvas" width="340" height="340"></canvas>
+          <div class="wheel-hub">
+            <span>💎</span>
+          </div>
         </div>
       </div>
 
-      <div id="spin-result-banner" class="result-banner glass-card hidden"></div>
+      <div id="spin-result-banner" class="result-banner hidden"></div>
 
-      <div class="action-buttons">
-        <button id="btn-spin-coin" class="btn btn-coin" type="button">
-          <span class="btn-main">🎡 Aylantirish</span>
-          <span class="btn-sub">1 Coin</span>
+      <div class="spin-actions">
+        <button id="btn-spin-coin" class="btn btn-gold" type="button">
+          <span class="btn-title">🎡 Aylantirish</span>
+          <span class="btn-tag">1 🪙 Coin</span>
         </button>
-        <button id="btn-spin-stars" class="btn btn-stars" type="button">
-          <span class="btn-main">⭐️ Aylantirish</span>
-          <span class="btn-sub">3 Stars</span>
+        <button id="btn-spin-stars" class="btn btn-violet" type="button">
+          <span class="btn-title">⭐️ Aylantirish</span>
+          <span class="btn-tag">3 ⭐️ Stars</span>
         </button>
       </div>
     </section>
 
-    <!-- TAB 2: FRIENDS -->
+    <!-- TAB 2: MARKET -->
+    <section id="tab-market" class="tab-panel">
+      <div class="section-head">
+        <h2>🛍 Sovg‘alar Marketi</h2>
+        <p>Yutgan Stars’laringizga Telegram Gift sotib oling!</p>
+      </div>
+
+      <div id="market-grid" class="market-grid"></div>
+    </section>
+
+    <!-- TAB 3: DO'STLAR -->
     <section id="tab-friends" class="tab-panel">
-      <div class="section-card glass-card">
-        <h2>👥 Do‘stlarni taklif qiling</h2>
-        <p class="muted">
-          Har bir do‘stingiz botga kirib, homiy kanallarga obuna bo‘lganda sizga
-          <strong class="gold-text">+1 🪙 Coin</strong> beriladi!
+      <div class="card">
+        <h2>👥 Do‘st chaqirib Coin oling</h2>
+        <p class="subtext">
+          Har bir do‘stingiz kanallarga obuna bo‘lganda sizga
+          <strong class="gold">+1 🪙 Coin</strong> (1 ta bepul aylantirish) beriladi!
         </p>
 
         <div class="ref-box">
           <code id="ref-link-text">https://t.me/...</code>
         </div>
 
-        <div class="ref-actions">
-          <button id="btn-share-ref" class="btn btn-stars full-width" type="button">
+        <div class="stack">
+          <button id="btn-share-ref" class="btn btn-violet row-btn" type="button">
             📤 Do‘stlarga ulashish
           </button>
-          <button id="btn-copy-ref" class="btn btn-glass full-width" type="button">
+          <button id="btn-copy-ref" class="btn btn-dark row-btn" type="button">
             📋 Havolani nusxalash
           </button>
         </div>
       </div>
 
-      <div class="section-card glass-card">
-        <div class="card-header-row">
+      <div class="card">
+        <div class="row-between">
           <h3>Taklif qilingan do‘stlar</h3>
-          <span id="friends-count-badge" class="badge">0 nafar</span>
+          <span id="friends-count-badge" class="count-pill">0 nafar</span>
         </div>
-        <ul id="friends-list" class="friends-list">
-          <li class="empty-state">Hali do‘stlar taklif qilinmagan.</li>
+        <ul id="friends-list" class="list">
+          <li class="empty">Hali do‘stlar taklif qilinmagan.</li>
         </ul>
       </div>
     </section>
 
-    <!-- TAB 3: WALLET -->
+    <!-- TAB 4: HAMYON -->
     <section id="tab-wallet" class="tab-panel">
-      <div class="section-card glass-card wallet-hero">
-        <span class="wallet-label">Sizning Stars balansingiz</span>
-        <div class="wallet-amount">⭐️ <span id="wallet-stars">0</span></div>
-        <p class="muted">Minimal yechib olish: <strong>10 ⭐️ Stars</strong></p>
+      <div class="card wallet-card">
+        <span class="subtext">Sizning Stars balansingiz</span>
+        <div class="wallet-big">⭐️ <span id="wallet-stars">0</span></div>
+        <p class="subtext">
+          Minimal yechish: <strong>10 ⭐️</strong> (2 ⭐️ komissiya → <strong>8 ⭐️</strong> tushadi)
+        </p>
 
-        <div class="progress-wrap">
-          <div id="withdraw-progress" class="progress-bar" style="width: 0%"></div>
+        <div class="progress-track">
+          <div id="withdraw-progress" class="progress-fill" style="width: 0%"></div>
         </div>
-        <span id="withdraw-hint" class="progress-hint">Yana 10 ⭐️ kerak</span>
+        <span id="withdraw-hint" class="hint-text">Yana 10 ⭐️ kerak</span>
 
-        <button id="btn-withdraw" class="btn btn-coin full-width" type="button" disabled>
-          💸 10 Stars yechib olish
+        <button id="btn-withdraw" class="btn btn-gold row-btn" type="button" disabled>
+          💸 10 Stars yechib olish (8 ⭐️)
         </button>
       </div>
 
-      <div class="section-card glass-card">
+      <div class="card">
         <h3>📜 Oxirgi amallar</h3>
-        <ul id="history-list" class="friends-list">
-          <li class="empty-state">Hali amallar yo‘q.</li>
+        <ul id="history-list" class="list">
+          <li class="empty">Hali amallar yo‘q.</li>
         </ul>
       </div>
     </section>
   </main>
 
-  <!-- Bottom Navigation -->
-  <nav class="bottom-nav glass-card">
-    <button class="nav-item active" data-tab="tab-game" type="button">
-      <span class="nav-icon">🎡</span>
-      <span class="nav-label">O‘yin</span>
+  <!-- Bottom Navigation (4 tabs) -->
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="tab-game" type="button">
+      <span class="nav-ico">🎡</span>
+      <span class="nav-txt">O‘yin</span>
     </button>
-    <button class="nav-item" data-tab="tab-friends" type="button">
-      <span class="nav-icon">👥</span>
-      <span class="nav-label">Do‘stlar</span>
+    <button class="nav-btn" data-tab="tab-market" type="button">
+      <span class="nav-ico">🛍</span>
+      <span class="nav-txt">Market</span>
     </button>
-    <button class="nav-item" data-tab="tab-wallet" type="button">
-      <span class="nav-icon">💰</span>
-      <span class="nav-label">Hamyon</span>
+    <button class="nav-btn" data-tab="tab-friends" type="button">
+      <span class="nav-ico">👥</span>
+      <span class="nav-txt">Do‘stlar</span>
+    </button>
+    <button class="nav-btn" data-tab="tab-wallet" type="button">
+      <span class="nav-ico">💰</span>
+      <span class="nav-txt">Hamyon</span>
     </button>
   </nav>
 
-  <!-- Mandatory Subscription Modal -->
+  <!-- Subscription Modal -->
   <div id="sub-modal" class="modal-overlay hidden">
-    <div class="modal-card glass-card">
-      <div class="modal-icon">🔐</div>
+    <div class="modal-box">
+      <div class="modal-emoji">🔐</div>
       <h2>Kanallarga obuna bo‘ling</h2>
-      <p class="muted">
-        O‘yinda qatnashish va Coin ishlash uchun quyidagi 2 ta homiy kanalimizga obuna bo‘ling:
+      <p class="subtext">
+        O‘yinda qatnashish uchun quyidagi 2 ta homiy kanalimizga obuna bo‘ling:
       </p>
-      <div class="sub-buttons">
-        <a id="sub-link-1" href="#" target="_blank" class="btn btn-glass full-width">
-          📢 1-kanalga obuna bo‘lish
-        </a>
-        <a id="sub-link-2" href="#" target="_blank" class="btn btn-glass full-width">
-          📢 2-kanalga obuna bo‘lish
-        </a>
+      <div class="stack" style="margin: 16px 0;">
+        <a id="sub-link-1" href="#" target="_blank" class="btn btn-dark row-btn">📢 1-kanal</a>
+        <a id="sub-link-2" href="#" target="_blank" class="btn btn-dark row-btn">📢 2-kanal</a>
       </div>
-      <button id="btn-check-sub" class="btn btn-coin full-width" type="button">
+      <button id="btn-check-sub" class="btn btn-gold row-btn" type="button">
         ✅ Tekshirish
       </button>
     </div>

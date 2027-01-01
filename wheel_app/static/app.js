@@ -2,19 +2,29 @@ const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
   tg.expand();
-  tg.setHeaderColor("#0f111a");
-  tg.setBackgroundColor("#0f111a");
+  tg.setHeaderColor("#070910");
+  tg.setBackgroundColor("#070910");
 }
 
 const SECTORS = [
-  { label: "+15 ⭐️", isWin: true, color: "#FFD700", textColor: "#000000" },
-  { label: "Bo'sh", isWin: false, color: "#232846", textColor: "#FFFFFF" },
-  { label: "+2 ⭐️", isWin: true, color: "#7B61FF", textColor: "#FFFFFF" },
-  { label: "Bo'sh", isWin: false, color: "#232846", textColor: "#FFFFFF" },
-  { label: "+5 ⭐️", isWin: true, color: "#FFD700", textColor: "#000000" },
-  { label: "0 ⭐️", isWin: false, color: "#3b2c7a", textColor: "#FFFFFF" },
-  { label: "+1 🪙", isWin: true, color: "#2ee59d", textColor: "#000000" },
-  { label: "Bo'sh", isWin: false, color: "#232846", textColor: "#FFFFFF" },
+  { label: "+15 ⭐️", color1: "#FFE14D", color2: "#FF9900", textColor: "#000000" },
+  { label: "Bo'sh", color1: "#1c223b", color2: "#131729", textColor: "#FFFFFF" },
+  { label: "+2 ⭐️", color1: "#8b72ff", color2: "#5e43e6", textColor: "#FFFFFF" },
+  { label: "Bo'sh", color1: "#1c223b", color2: "#131729", textColor: "#FFFFFF" },
+  { label: "+5 ⭐️", color1: "#FFD700", color2: "#e08900", textColor: "#000000" },
+  { label: "0 ⭐️", color1: "#2f245e", color2: "#1d153d", textColor: "#FFFFFF" },
+  { label: "+1 🪙", color1: "#36f0a7", color2: "#12b878", textColor: "#000000" },
+  { label: "Bo'sh", color1: "#1c223b", color2: "#131729", textColor: "#FFFFFF" },
+];
+
+const MARKET_ITEMS = [
+  { id: "bear_15", emoji: "🧸", name: "Ayiqcha Gift", price: 15, unit: "⭐️" },
+  { id: "heart_15", emoji: "💝", name: "Yurakcha Gift", price: 15, unit: "⭐️" },
+  { id: "rose_25", emoji: "🌹", name: "Atirgul Gift", price: 25, unit: "⭐️" },
+  { id: "cake_50", emoji: "🎂", name: "Tort Gift", price: 50, unit: "⭐️" },
+  { id: "bouquet_50", emoji: "💐", name: "Guldasta Gift", price: 50, unit: "⭐️" },
+  { id: "diamond_100", emoji: "💎", name: "Olmos Gift", price: 100, unit: "⭐️" },
+  { id: "coins_pack", emoji: "🪙", name: "+3 Coin", price: 5, unit: "⭐️" },
 ];
 
 let state = {
@@ -78,12 +88,33 @@ async function api(path, method = "GET", body = null) {
   return data;
 }
 
+function initBulbs() {
+  const wrap = document.getElementById("wheel-bulbs");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const count = 16;
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2;
+    const x = 50 + 48.2 * Math.cos(angle);
+    const y = 50 + 48.2 * Math.sin(angle);
+    const b = document.createElement("div");
+    b.className = i % 2 === 0 ? "bulb" : "bulb dim";
+    b.style.left = `${x}%`;
+    b.style.top = `${y}%`;
+    wrap.appendChild(b);
+  }
+}
+
+setInterval(() => {
+  document.querySelectorAll(".bulb").forEach((b) => b.classList.toggle("dim"));
+}, 450);
+
 function drawWheel(rotationRad = 0) {
   const canvas = document.getElementById("wheel-canvas");
   const ctx = canvas.getContext("2d");
   const cx = canvas.width / 2;
   const cy = canvas.height / 2;
-  const radius = cx - 4;
+  const radius = cx - 2;
   const arc = (Math.PI * 2) / SECTORS.length;
 
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -94,23 +125,28 @@ function drawWheel(rotationRad = 0) {
   SECTORS.forEach((sec, i) => {
     const startAngle = i * arc;
     const endAngle = startAngle + arc;
+    const mid = startAngle + arc / 2;
+
+    const grad = ctx.createRadialGradient(0, 0, 20, 0, 0, radius);
+    grad.addColorStop(0, sec.color2);
+    grad.addColorStop(1, sec.color1);
 
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.arc(0, 0, radius, startAngle, endAngle);
     ctx.closePath();
-    ctx.fillStyle = sec.color;
+    ctx.fillStyle = grad;
     ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "rgba(255,255,255,0.14)";
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "rgba(255,255,255,0.18)";
     ctx.stroke();
 
     ctx.save();
-    ctx.rotate(startAngle + arc / 2);
+    ctx.rotate(mid);
     ctx.textAlign = "right";
     ctx.fillStyle = sec.textColor;
-    ctx.font = "800 18px Outfit, sans-serif";
-    ctx.fillText(sec.label, radius - 20, 6);
+    ctx.font = "800 18px 'Plus Jakarta Sans', sans-serif";
+    ctx.fillText(sec.label, radius - 18, 6);
     ctx.restore();
   });
 
@@ -362,11 +398,49 @@ async function handleWithdraw() {
   }
 }
 
+function renderMarket() {
+  const grid = document.getElementById("market-grid");
+  if (!grid) return;
+  grid.innerHTML = MARKET_ITEMS.map(
+    (item) => `
+      <div class="market-item">
+        <div class="market-emoji">${item.emoji}</div>
+        <div class="market-name">${item.name}</div>
+        <div class="market-price">${item.price} ${item.unit}</div>
+        <button class="market-buy-btn" data-item-id="${item.id}" type="button">
+          Sotib olish
+        </button>
+      </div>
+    `
+  ).join("");
+
+  grid.querySelectorAll(".market-buy-btn").forEach((btn) => {
+    btn.addEventListener("click", () => handleBuyMarket(btn.dataset.itemId));
+  });
+}
+
+async function handleBuyMarket(itemId) {
+  haptic("medium");
+  try {
+    const res = await api("/api/market/buy", "POST", { item_id: itemId });
+    state.coins = res.coins;
+    state.stars = res.stars;
+    state.history = res.history || state.history;
+    updateUI();
+    haptic("success");
+    launchConfetti();
+    tg?.showAlert ? tg.showAlert(res.message) : alert(res.message);
+  } catch (err) {
+    haptic("error");
+    tg?.showAlert ? tg.showAlert(err.message) : alert(err.message);
+  }
+}
+
 // Navigation
-document.querySelectorAll(".nav-item").forEach((btn) => {
+document.querySelectorAll(".nav-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     haptic("light");
-    document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
     document.getElementById(btn.dataset.tab).classList.add("active");
@@ -404,5 +478,7 @@ document.getElementById("btn-copy-ref").addEventListener("click", async () => {
   tg?.showAlert ? tg.showAlert("📋 Referal havola nusxalandi!") : alert("Nusxalandi!");
 });
 
+initBulbs();
+renderMarket();
 drawWheel(0);
 loadState();

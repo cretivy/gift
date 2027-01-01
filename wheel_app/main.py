@@ -575,6 +575,76 @@ async def api_spin_stars_execute(
     }
 
 
+class MarketBuyRequest(BaseModel):
+    item_id: str
+
+
+MARKET_CATALOG = {
+    "bear_15": {"name": "🧸 Ayiqcha Gift", "price": 15, "coins_reward": 0},
+    "heart_15": {"name": "💝 Yurakcha Gift", "price": 15, "coins_reward": 0},
+    "rose_25": {"name": "🌹 Atirgul Gift", "price": 25, "coins_reward": 0},
+    "cake_50": {"name": "🎂 Tort Gift", "price": 50, "coins_reward": 0},
+    "bouquet_50": {"name": "💐 Guldasta Gift", "price": 50, "coins_reward": 0},
+    "diamond_100": {"name": "💎 Olmos Gift", "price": 100, "coins_reward": 0},
+    "coins_pack": {"name": "🪙 +3 Coin", "price": 5, "coins_reward": 3},
+}
+
+
+@app.post("/api/market/buy")
+async def api_market_buy(
+    body: MarketBuyRequest,
+    x_telegram_init_data: str = Header(default=""),
+    init_data: str = Query(default=""),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data or init_data)
+    uid = int(tg_user["id"])
+    item = MARKET_CATALOG.get(body.item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Mahsulot topilmadi")
+
+    price = item["price"]
+    coins_reward = item["coins_reward"]
+
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            _q("UPDATE gift_wheel_users SET stars = stars - ? WHERE user_id = ? AND stars >= ?"),
+            (price, uid, price),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=400, detail=f"Stars yetarli emas! ({price} ⭐️ kerak)")
+        if coins_reward > 0:
+            _execute(conn, "UPDATE gift_wheel_users SET coins = coins + ? WHERE user_id = ?", (coins_reward, uid))
+        add_history(conn, uid, f"🛍 Market: {item['name']}", f"-{price} ⭐️")
+        u = _fetchone(conn, "SELECT full_name, username, coins, stars FROM gift_wheel_users WHERE user_id = ?", (uid,))
+        conn.commit()
+
+    if coins_reward > 0:
+        msg = f"✅ {item['name']} xarid qilindi!"
+    else:
+        msg = f"✅ {item['name']} buyurtmasi qabul qilindi! Admin tez orada yuboradi."
+        uname = f"@{u['username']}" if u.get("username") else "username yo'q"
+        try:
+            await bot.send_message(
+                chat_id=ADMIN_ID,
+                text=(
+                    "🛍 <b>MARKETDAN YANGI BUYURTMA!</b>\n\n"
+                    f"🎁 Mahsulot: <b>{item['name']}</b> ({price} ⭐️)\n"
+                    f"👤 Foydalanuvchi: <b>{u['full_name']}</b> ({uname})\n"
+                    f"🆔 ID: <code>{uid}</code>"
+                ),
+            )
+        except Exception as e:
+            logger.error("Market buyurtma xabari yuborilmadi: %s", e)
+
+    return {
+        "coins": u["coins"],
+        "stars": u["stars"],
+        "history": get_history(uid),
+        "message": msg,
+    }
+
+
 @app.post("/api/withdraw")
 async def api_withdraw(
     x_telegram_init_data: str = Header(default=""),
