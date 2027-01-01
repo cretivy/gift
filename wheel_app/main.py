@@ -216,10 +216,11 @@ def ensure_user(
             conn,
             """
             INSERT INTO gift_wheel_users (user_id, username, full_name, coins, stars, referred_by, ref_rewarded, joined_at)
-            VALUES (?, ?, ?, 0, 0, ?, 0, ?)
+            VALUES (?, ?, ?, 1, 0, ?, 0, ?)
             """,
             (user_id, username, full_name, valid_ref, now),
         )
+        add_history(conn, user_id, "🎁 Start bonusi", "+1 ✨ LMS")
         conn.commit()
         return _fetchone(conn, "SELECT * FROM gift_wheel_users WHERE user_id = ?", (user_id,))
 
@@ -261,8 +262,8 @@ def reward_referrer_if_needed(user_id: int) -> Optional[int]:
             return None
         ref_id = int(u["referred_by"])
         _execute(conn, "UPDATE gift_wheel_users SET ref_rewarded = 1 WHERE user_id = ?", (user_id,))
-        _execute(conn, "UPDATE gift_wheel_users SET coins = coins + 1 WHERE user_id = ?", (ref_id,))
-        add_history(conn, ref_id, f"👥 Do'st ({u['full_name']})", "+1 ✨ LMS")
+        _execute(conn, "UPDATE gift_wheel_users SET coins = coins + 2 WHERE user_id = ?", (ref_id,))
+        add_history(conn, ref_id, f"👥 Do'st ({u['full_name']})", "+2 ✨ LMS")
         conn.commit()
         return ref_id
 
@@ -406,7 +407,7 @@ async def api_me(
             try:
                 await bot.send_message(
                     chat_id=ref_id,
-                    text=f"🥳 <b>{full_name}</b> kanallarga obuna bo'ldi! Sizga <b>+1 ✨ Lumis (LMS)</b> berildi.",
+                    text=f"🥳 <b>{full_name}</b> kanallarga obuna bo'ldi! Sizga <b>+2 ✨ Lumis (LMS)</b> berildi.",
                 )
             except Exception:
                 pass
@@ -455,20 +456,20 @@ def _run_fair_spin(user_id: int, cost_label: str, is_paid: bool = False) -> tupl
         else:
             sector_index = 1
     else:
-        # 1 LMS bepul aylantirish: ko'pincha +1/+2 LMS yoki Stars tushadi!
-        if r < 0.001:
+        # 1 LMS bepul aylantirish: ~25 ta do'st chaqirganda o'rtacha 10+ Stars yig'iladi
+        if r < 0.0005:
             won_stars, sector_index = 50, 0
-        elif r < 0.004:
+        elif r < 0.0020:
             won_stars, sector_index = 25, 4
-        elif r < 0.010:
+        elif r < 0.0060:
             won_stars, sector_index = 15, 2
-        elif r < 0.025:
+        elif r < 0.0180:
             won_stars, sector_index = 5, 3
-        elif r < 0.080:
+        elif r < 0.0750:
             won_stars, sector_index = 2, 7
-        elif r < 0.140:
+        elif r < 0.1450:
             won_coins, sector_index = 2, 5
-        elif r < 0.560:
+        elif r < 0.4200:
             won_coins, sector_index = 1, 6
         else:
             sector_index = 1
