@@ -2275,6 +2275,7 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="🔄 Natijalarni yangilash", callback_data="admin_battle_menu")],
+            [InlineKeyboardButton(text="📋 Barcha raundlar / Chiqib ketganlar", callback_data="admin_battle_history")],
             [InlineKeyboardButton(text="📢 Qolib ketgan janglarni kanalga tashlash", callback_data="admin_battle_repost_missing")],
             [InlineKeyboardButton(text="🏁 Raundni yakunlash → Keyingi raund", callback_data="admin_battle_next_round")],
             [InlineKeyboardButton(text="🛑 Battle'ni tugatish", callback_data="admin_battle_finish")],
@@ -2532,6 +2533,7 @@ async def launch_battle_round(
 
 async def advance_battle_round(bot: Bot, battle: dict) -> str:
     matches = get_battle_round_matches(battle["id"], battle["round_num"])
+    round_summary = [f"📊 <b>{battle['round_num']}-RAUND YAKUNLANDI:</b>\n"]
     for m in matches:
         # Raund yakunida ham kanaldan chiqib ketganlar ovozini bekor qilish
         for vid in get_match_voters(m["id"]):
@@ -2557,20 +2559,32 @@ async def advance_battle_round(bot: Bot, battle: dict) -> str:
             except Exception:
                 pass
 
+        p1_n = html.escape(m["p1_name"])
+        p2_n = html.escape(m["p2_name"])
         if v1 > v2:
             close_battle_match(m["id"], m["p1_id"])
             eliminate_battle_player(battle["id"], m["p2_id"])
+            round_summary.append(f"• {p1_n} (<b>{v1}</b>) vs {p2_n} (<b>{v2}</b>) → ❌ {p2_n} chiqib ketdi")
         elif v2 > v1:
             close_battle_match(m["id"], m["p2_id"])
             eliminate_battle_player(battle["id"], m["p1_id"])
+            round_summary.append(f"• {p1_n} (<b>{v1}</b>) vs {p2_n} (<b>{v2}</b>) → ❌ {p1_n} chiqib ketdi")
         elif len(matches) > 1:
             # Oddiy raundlarda teng bo'lganlarning IKKALASI HAM keyingi raundga o'tadi!
             close_battle_match(m["id"], 0)
+            round_summary.append(f"• {p1_n} (<b>{v1}</b>) vs {p2_n} (<b>{v2}</b>) → 🤝 ikkalasi ham o'tdi")
         else:
             # Finalda (faqat 1 ta juftlik qolganda) teng bo'lsa qur'a bilan hal qilinadi
             winner_id, loser_id = random.choice([(m["p1_id"], m["p2_id"]), (m["p2_id"], m["p1_id"])])
+            loser_name = p2_n if winner_id == m["p1_id"] else p1_n
             close_battle_match(m["id"], winner_id)
             eliminate_battle_player(battle["id"], loser_id)
+            round_summary.append(f"• {p1_n} (<b>{v1}</b>) vs {p2_n} (<b>{v2}</b>) → ❌ {loser_name} chiqib ketdi")
+
+    try:
+        await safe_send_message(bot, chat_id=ADMIN_ID, text="\n".join(round_summary))
+    except Exception:
+        pass
 
     round_mins = int(battle.get("round_minutes") or 120)
     _, info = await launch_battle_round(bot, battle["id"], battle["round_num"] + 1, round_mins)
@@ -2604,6 +2618,63 @@ async def cb_admin_battle_next_round(callback: CallbackQuery, bot: Bot) -> None:
     await callback.answer("Natijalar hisoblanmoqda...")
     info = await advance_battle_round(bot, battle)
     await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
+
+
+def get_all_battle_matches(battle_id: int) -> list[dict]:
+    with get_conn() as conn:
+        return _fetchall(
+            conn,
+            "SELECT * FROM gift_battle_matches WHERE battle_id = ? ORDER BY round_num ASC, id ASC",
+            (battle_id,),
+        )
+
+
+def build_battle_results_report(battle_id: int) -> list[str]:
+    matches = get_all_battle_matches(battle_id)
+    if not matches:
+        return ["📭 Hali Battle janglari natijalari yo'q."]
+
+    chunks: list[str] = []
+    lines = ["📋 <b>BATTLE NATIJALARI VA CHIQIB KETGANLAR:</b>\n"]
+    current_round = None
+    for m in matches:
+        if m["round_num"] != current_round:
+            current_round = m["round_num"]
+            lines.append(f"\n🔹 <b>{current_round}-raund:</b>")
+        v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
+        p1 = html.escape(m["p1_name"])
+        p2 = html.escape(m["p2_name"])
+        wid = m.get("winner_id")
+        if m.get("is_active"):
+            status = "⏳ Davom etmoqda"
+        elif wid == 0 or wid is None:
+            status = "🤝 Teng (ikkalasi ham o'tdi)"
+        elif int(wid) == int(m["p1_id"]):
+            status = f"✅ {p1} o'tdi | ❌ {p2} chiqib ketdi"
+        else:
+            status = f"✅ {p2} o'tdi | ❌ {p1} chiqib ketdi"
+        lines.append(f"• {p1} (<b>{v1}</b>) vs {p2} (<b>{v2}</b>) — {status}")
+        if len("\n".join(lines)) > 3400:
+            chunks.append("\n".join(lines))
+            lines = []
+    if lines:
+        chunks.append("\n".join(lines))
+    return chunks
+
+
+@router.callback_query(F.data == "admin_battle_history")
+async def cb_admin_battle_history(callback: CallbackQuery, bot: Bot) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await callback.answer()
+    with get_conn() as conn:
+        latest = _fetchone(conn, "SELECT id FROM gift_battle_sessions ORDER BY id DESC LIMIT 1")
+    if not latest:
+        await bot.send_message(chat_id=ADMIN_ID, text="📭 Hali Battle bo'lmagan.")
+        return
+    for chunk in build_battle_results_report(int(latest["id"])):
+        await bot.send_message(chat_id=ADMIN_ID, text=chunk)
 
 
 @router.callback_query(F.data == "admin_battle_repost_missing")
@@ -2668,6 +2739,23 @@ async def cb_admin_battle_finish(callback: CallbackQuery) -> None:
 
 
 async def battle_watcher_loop(bot: Bot) -> None:
+    # Bir martalik: joriy Battle chiqib ketganlar hisobotini Adminga yuborish
+    try:
+        with get_conn() as conn:
+            sent_flag = _fetchone(conn, "SELECT 1 FROM gift_meta WHERE key = ?", ("sent_battle_elim_report_1",))
+            latest = _fetchone(conn, "SELECT id FROM gift_battle_sessions ORDER BY id DESC LIMIT 1")
+            if not sent_flag and latest:
+                for chunk in build_battle_results_report(int(latest["id"])):
+                    await safe_send_message(bot, chat_id=ADMIN_ID, text=chunk)
+                _execute(
+                    conn,
+                    "INSERT INTO gift_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                    ("sent_battle_elim_report_1", "1"),
+                )
+                conn.commit()
+    except Exception as e:
+        logger.warning("Battle report yuborishda xatolik: %s", e)
+
     tick_counter = 0
     while True:
         try:
