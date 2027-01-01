@@ -1,15 +1,15 @@
 :root {
-  --bg: #0f111a;
-  --surface: rgba(255, 255, 255, 0.06);
-  --surface-border: rgba(255, 255, 255, 0.12);
+  --bg: #0c0e17;
+  --surface: rgba(255, 255, 255, 0.09);
+  --surface-border: rgba(255, 255, 255, 0.20);
   --gold: #ffd700;
-  --gold-soft: rgba(255, 215, 0, 0.18);
+  --gold-soft: rgba(255, 215, 0, 0.22);
   --purple: #7b61ff;
-  --purple-soft: rgba(123, 97, 255, 0.22);
-  --text: #f5f7ff;
-  --muted: #9aa3be;
+  --purple-soft: rgba(123, 97, 255, 0.30);
+  --text: #ffffff;
+  --muted: #cfd6f2;
   --success: #2ee59d;
-  --danger: #ff5c7c;
+  --danger: #ff6b8b;
 }
 
 * {
@@ -100,16 +100,18 @@ body {
 }
 
 .user-name {
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 130px;
+  max-width: 135px;
 }
 
 .user-id {
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
 }
 
@@ -121,12 +123,12 @@ body {
 .balance-pill {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 6px 10px;
+  gap: 6px;
+  padding: 8px 12px;
   border-radius: 999px;
-  font-size: 13px;
-  font-weight: 700;
-  border: 1px solid var(--surface-border);
+  font-size: 16px;
+  font-weight: 800;
+  border: 1.5px solid var(--surface-border);
 }
 
 .coin-pill {
@@ -162,28 +164,30 @@ body {
 }
 
 .hero-title h1 {
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 800;
   letter-spacing: -0.3px;
+  color: #ffffff;
 }
 
 .hero-title p {
-  font-size: 13px;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--muted);
-  margin-top: 3px;
+  margin-top: 4px;
 }
 
 .hero-title p span {
   color: var(--gold);
-  font-weight: 700;
+  font-weight: 800;
 }
 
 /* Wheel */
 .wheel-wrapper {
   position: relative;
-  width: 316px;
-  height: 316px;
-  margin: 0 auto 16px;
+  width: 332px;
+  height: 332px;
+  margin: 0 auto 18px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -191,24 +195,24 @@ body {
 
 .wheel-pointer {
   position: absolute;
-  top: -10px;
+  top: -12px;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 28px;
+  font-size: 32px;
   color: var(--gold);
-  text-shadow: 0 0 14px rgba(255, 215, 0, 0.8);
+  text-shadow: 0 0 16px rgba(255, 215, 0, 0.95);
   z-index: 15;
   line-height: 1;
 }
 
 .wheel-outer-ring {
   position: relative;
-  width: 304px;
-  height: 304px;
+  width: 322px;
+  height: 322px;
   border-radius: 50%;
-  padding: 6px;
+  padding: 7px;
   background: linear-gradient(135deg, var(--gold), var(--purple));
-  box-shadow: 0 0 36px rgba(123, 97, 255, 0.35), 0 0 22px rgba(255, 215, 0, 0.2);
+  box-shadow: 0 0 36px rgba(123, 97, 255, 0.4), 0 0 24px rgba(255, 215, 0, 0.25);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -266,14 +270,14 @@ body {
 .btn {
   border: none;
   border-radius: 16px;
-  padding: 13px 14px;
+  padding: 15px 14px;
   font-family: inherit;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
   text-decoration: none;
   transition: transform 0.14s ease, opacity 0.14s ease;
 }
@@ -288,14 +292,14 @@ body {
 }
 
 .btn-main {
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 17px;
+  font-weight: 800;
 }
 
 .btn-sub {
-  font-size: 12px;
-  font-weight: 600;
-  opacity: 0.9;
+  font-size: 14px;
+  font-weight: 700;
+  opacity: 0.95;
 }
 
 .btn-coin {
@@ -313,11 +317,11 @@ body {
 }
 
 .btn-glass {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text);
-  border: 1px solid var(--surface-border);
-  font-weight: 600;
-  font-size: 14px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border: 1.5px solid var(--surface-border);
+  font-weight: 700;
+  font-size: 16px;
 }
 
 .full-width {
@@ -328,20 +332,23 @@ body {
 
 /* Cards & Lists */
 .section-card {
-  padding: 16px;
+  padding: 18px;
   margin-bottom: 14px;
 }
 
 .section-card h2,
 .section-card h3 {
-  font-size: 17px;
+  font-size: 20px;
+  font-weight: 800;
+  color: #ffffff;
   margin-bottom: 8px;
 }
 
 .muted {
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1.45;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
 }
 
 .gold-text {
@@ -480,12 +487,12 @@ body {
 }
 
 .nav-icon {
-  font-size: 18px;
+  font-size: 22px;
 }
 
 .nav-label {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 700;
 }
 
 /* Modal */

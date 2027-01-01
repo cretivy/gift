@@ -7,14 +7,14 @@ if (tg) {
 }
 
 const SECTORS = [
-  { label: "+2 ⭐️", isWin: true, color: "#FFD700", textColor: "#14120a" },
-  { label: "Bo'sh", isWin: false, color: "#1c2036", textColor: "#9aa3be" },
-  { label: "Omad yo'q", isWin: false, color: "#281e4d", textColor: "#d6ccff" },
-  { label: "Bo'sh", isWin: false, color: "#1c2036", textColor: "#9aa3be" },
-  { label: "+2 ⭐️", isWin: true, color: "#FFD700", textColor: "#14120a" },
-  { label: "Bo'sh", isWin: false, color: "#281e4d", textColor: "#d6ccff" },
-  { label: "Omad yo'q", isWin: false, color: "#1c2036", textColor: "#9aa3be" },
-  { label: "Bo'sh", isWin: false, color: "#281e4d", textColor: "#d6ccff" },
+  { label: "+2 ⭐️", isWin: true, color: "#FFD700", textColor: "#000000" },
+  { label: "Bo'sh", isWin: false, color: "#232846", textColor: "#FFFFFF" },
+  { label: "0 ⭐️", isWin: false, color: "#3b2c7a", textColor: "#FFFFFF" },
+  { label: "Bo'sh", isWin: false, color: "#232846", textColor: "#FFFFFF" },
+  { label: "+2 ⭐️", isWin: true, color: "#FFD700", textColor: "#000000" },
+  { label: "0 ⭐️", isWin: false, color: "#3b2c7a", textColor: "#FFFFFF" },
+  { label: "Bo'sh", isWin: false, color: "#232846", textColor: "#FFFFFF" },
+  { label: "0 ⭐️", isWin: false, color: "#3b2c7a", textColor: "#FFFFFF" },
 ];
 
 let state = {
@@ -109,8 +109,8 @@ function drawWheel(rotationRad = 0) {
     ctx.rotate(startAngle + arc / 2);
     ctx.textAlign = "right";
     ctx.fillStyle = sec.textColor;
-    ctx.font = "700 15px Outfit, sans-serif";
-    ctx.fillText(sec.label, radius - 18, 5);
+    ctx.font = "800 18px Outfit, sans-serif";
+    ctx.fillText(sec.label, radius - 20, 6);
     ctx.restore();
   });
 
