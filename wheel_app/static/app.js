@@ -12,7 +12,7 @@ const SECTORS = [
   { label: "+15 ⭐️", color1: "#a855f7", color2: "#6d28d9", textColor: "#FFFFFF" },
   { label: "+5 ⭐️", color1: "#fcd34d", color2: "#d97706", textColor: "#000000" },
   { label: "+25 ⭐️", color1: "#fb7185", color2: "#be123c", textColor: "#FFFFFF" },
-  { label: "💫 Yana", color1: "#1c223b", color2: "#0f1324", textColor: "#FFFFFF" },
+  { label: "+2 ✨", color1: "#10b981", color2: "#047857", textColor: "#FFFFFF" },
   { label: "+1 ✨", color1: "#34d399", color2: "#059669", textColor: "#000000" },
   { label: "+2 ⭐️", color1: "#38bdf8", color2: "#0284c7", textColor: "#000000" },
 ];
