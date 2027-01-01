@@ -2416,10 +2416,16 @@ async def launch_battle_round(
                     ]
                 )
                 try:
+                    header = (
+                        f"🎉 <b>TABRIKLAYMIZ! {round_num}-RAUNDGA O'TDINGIZ!</b>\n"
+                        f"😴 <i>Keyingi raund {dur_label} davom etadi — uxlab qolmasligingizni so'rab qolamiz!</i>\n\n"
+                        if round_num > 1
+                        else f"⚔️ <b>BATTLE {round_num}-RAUND BOSHLANDI!</b>\n\n"
+                    )
                     await bot.send_message(
                         chat_id=me_p["user_id"],
                         text=(
-                            f"⚔️ <b>BATTLE {round_num}-RAUND BOSHLANDI!</b>\n\n"
+                            f"{header}"
                             f"🎯 Sizning raqibingiz: <b>{html.escape(opp_p['full_name'])}</b>\n"
                             f"⏱ Davomiyligi: <b>{dur_label}</b>\n"
                             f"🎁 Sovrin: <b>25 Starsli Telegram Gift ⭐️</b>\n\n"
@@ -2565,7 +2571,61 @@ async def battle_watcher_loop(bot: Bot) -> None:
                     if rem_sec <= 0:
                         info = await advance_battle_round(bot, battle)
                         await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
-                    elif tick_counter % 6 == 0:
+                    elif tick_counter > 0 and tick_counter % 60 == 0:
+                        # Har 10 daqiqada har bir o'yinchiga joriy hisob va eslatma yuborish
+                        from urllib.parse import quote
+
+                        hrs, rem = divmod(rem_sec, 3600)
+                        mins, _ = divmod(rem, 60)
+                        channel_slug = KANAL_2.lstrip("@")
+                        matches = get_battle_round_matches(battle["id"], battle["round_num"])
+                        for m in matches:
+                            if not m.get("is_active") or not m.get("channel_message_id"):
+                                continue
+                            v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
+                            post_url = (
+                                f"https://t.me/{channel_slug}/{m['channel_message_id']}"
+                                if KANAL_2.startswith("@")
+                                else build_channel_url(KANAL_2, KANAL_2_LINK)
+                            )
+                            pairs = [
+                                (m["p1_id"], m["p2_name"], v1, v2),
+                                (m["p2_id"], m["p1_name"], v2, v1),
+                            ]
+                            for uid, opp_name, my_v, opp_v in pairs:
+                                if my_v < opp_v:
+                                    status_line = "⚠️ <b>Siz hozir yutqazyapsiz!</b> Tezda tanishlaringizdan ovoz yig'ing!"
+                                elif my_v > opp_v:
+                                    status_line = "🔥 <b>Siz hozir oldindasiz!</b> Lekin bo'shashmang, raqibingiz yetib olishi mumkin!"
+                                else:
+                                    status_line = "⚖️ <b>Hisob teng!</b> Hozir hal qiluvchi daqiqalar — ovoz yig'ing!"
+                                share_msg = quote(
+                                    f"⚔️ Battle'da qatnashyapman! Menga ovoz berib yuboring (avval {KANAL_2} kanaliga obuna bo'ling) 👇"
+                                )
+                                share_url = f"https://t.me/share/url?url={quote(post_url)}&text={share_msg}"
+                                kb = InlineKeyboardMarkup(
+                                    inline_keyboard=[
+                                        [InlineKeyboardButton(text="⚔️ Ovoz berish postiga o'tish", url=post_url)],
+                                        [InlineKeyboardButton(text="📤 Tanishlarga yuborish", url=share_url)],
+                                    ]
+                                )
+                                try:
+                                    await bot.send_message(
+                                        chat_id=uid,
+                                        text=(
+                                            f"📊 <b>BATTLE HISOB ESLATMASI ({battle['round_num']}-raund)</b>\n\n"
+                                            f"🎯 Raqibingiz: <b>{html.escape(opp_name)}</b>\n"
+                                            f"🗳 Hisob: Siz <b>{my_v}</b> — <b>{opp_v}</b> Raqib\n"
+                                            f"⏳ Qolgan vaqt: <b>{hrs:02d} soat {mins:02d} daq</b>\n\n"
+                                            f"{status_line}"
+                                        ),
+                                        reply_markup=kb,
+                                    )
+                                except Exception:
+                                    pass
+                                await asyncio.sleep(0.05)
+
+                    if rem_sec > 0 and tick_counter % 6 == 0:
                         # Har 60 soniyada kanaldagi jang postlari tagidagi teskari sanoqni yangilash
                         players_map = {
                             int(p["user_id"]): p for p in get_battle_players(battle["id"])
