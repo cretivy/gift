@@ -8,11 +8,11 @@ if (tg) {
 
 const SECTORS = [
   { label: "+50 ⭐️", color1: "#FFE347", color2: "#FF8C00", textColor: "#000000" },
-  { label: "Bo'sh", color1: "#1c223b", color2: "#0f1324", textColor: "#FFFFFF" },
+  { label: "🍀 Omad", color1: "#1c223b", color2: "#0f1324", textColor: "#FFFFFF" },
   { label: "+15 ⭐️", color1: "#a855f7", color2: "#6d28d9", textColor: "#FFFFFF" },
   { label: "+5 ⭐️", color1: "#fcd34d", color2: "#d97706", textColor: "#000000" },
   { label: "+25 ⭐️", color1: "#fb7185", color2: "#be123c", textColor: "#FFFFFF" },
-  { label: "Bo'sh", color1: "#1c223b", color2: "#0f1324", textColor: "#FFFFFF" },
+  { label: "💫 Yana", color1: "#1c223b", color2: "#0f1324", textColor: "#FFFFFF" },
   { label: "+1 ✨", color1: "#34d399", color2: "#059669", textColor: "#000000" },
   { label: "+2 ⭐️", color1: "#38bdf8", color2: "#0284c7", textColor: "#000000" },
 ];
@@ -199,26 +199,43 @@ function launchConfetti() {
 function animateWheelToSector(sectorIndex, onDone) {
   state.isSpinning = true;
   const arc = (Math.PI * 2) / SECTORS.length;
-  const sectorCenter = sectorIndex * arc + arc / 2;
-  const targetOffset = (Math.PI * 2 - sectorCenter) % (Math.PI * 2);
-  const extraSpins = 6 * Math.PI * 2;
+  // 1-sektor (+50 ⭐️ yonida) yoki 5-sektor (+25 ⭐️ yonida) tushganda chegaraga juda yaqin to'xtaydi (near-miss!)
+  let innerOffset = arc * 0.5;
+  if (sectorIndex === 1) {
+    innerOffset = arc * 0.12;
+  } else if (sectorIndex === 5) {
+    innerOffset = arc * 0.12;
+  }
+  const targetPoint = sectorIndex * arc + innerOffset;
+  const targetOffset = (Math.PI * 2 - targetPoint) % (Math.PI * 2);
+  const extraSpins = 7 * Math.PI * 2;
   const startRot = state.currentRotation;
   const normalizedCurrent = startRot % (Math.PI * 2);
   const delta = extraSpins + ((targetOffset - normalizedCurrent + Math.PI * 2) % (Math.PI * 2));
-  const duration = 4200;
+  const duration = 5600;
   const startTime = performance.now();
   let lastSectorSound = -1;
+
+  // Sekin boshlanib, tezlashib, oxirgi 2 soniyada juda mayin sekinlashadigan egri chiziq
+  function smoothCurve(t) {
+    if (t < 0.15) {
+      const p = t / 0.15;
+      return 0.06 * (p * p);
+    }
+    const p = (t - 0.15) / 0.85;
+    return 0.06 + 0.94 * (1 - Math.pow(1 - p, 4.2));
+  }
 
   function step(now) {
     const elapsed = now - startTime;
     const t = Math.min(elapsed / duration, 1);
-    const eased = 1 - Math.pow(1 - t, 4);
+    const eased = smoothCurve(t);
     const current = startRot + delta * eased;
     state.currentRotation = current;
     drawWheel(current);
 
     const currentSec = Math.floor(((current % (Math.PI * 2)) / arc)) % SECTORS.length;
-    if (currentSec !== lastSectorSound && t < 0.96) {
+    if (currentSec !== lastSectorSound && t < 0.98) {
       lastSectorSound = currentSec;
       playTick();
       haptic("light");
