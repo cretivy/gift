@@ -18,13 +18,13 @@ const SECTORS = [
 ];
 
 const MARKET_ITEMS = [
-  { id: "bear_15", emoji: "🧸", name: "Ayiqcha Gift", price: 15, unit: "⭐️" },
-  { id: "heart_15", emoji: "💝", name: "Yurakcha Gift", price: 15, unit: "⭐️" },
-  { id: "rose_25", emoji: "🌹", name: "Atirgul Gift", price: 25, unit: "⭐️" },
-  { id: "cake_50", emoji: "🎂", name: "Tort Gift", price: 50, unit: "⭐️" },
-  { id: "bouquet_50", emoji: "💐", name: "Guldasta Gift", price: 50, unit: "⭐️" },
-  { id: "diamond_100", emoji: "💎", name: "Olmos Gift", price: 100, unit: "⭐️" },
-  { id: "coins_pack", emoji: "✨", name: "+3 Lumis (LMS)", price: 5, unit: "⭐️" },
+  { id: "bear_15", emoji: "🧸", name: "Ayiqcha Gift", priceLabel: "10 ⭐️ + 15 ✨ LMS" },
+  { id: "heart_15", emoji: "💝", name: "Yurakcha Gift", priceLabel: "10 ⭐️ + 15 ✨ LMS" },
+  { id: "rose_25", emoji: "🌹", name: "Atirgul Gift", priceLabel: "18 ⭐️ + 20 ✨ LMS" },
+  { id: "cake_50", emoji: "🎂", name: "Tort Gift", priceLabel: "38 ⭐️ + 30 ✨ LMS" },
+  { id: "bouquet_50", emoji: "💐", name: "Guldasta Gift", priceLabel: "38 ⭐️ + 30 ✨ LMS" },
+  { id: "diamond_100", emoji: "💎", name: "Olmos Gift", priceLabel: "80 ⭐️ + 50 ✨ LMS" },
+  { id: "coins_pack", emoji: "✨", name: "+3 Lumis (LMS)", priceLabel: "5 ⭐️" },
 ];
 
 let state = {
@@ -406,7 +406,7 @@ function renderMarket() {
       <div class="market-item">
         <div class="market-emoji">${item.emoji}</div>
         <div class="market-name">${item.name}</div>
-        <div class="market-price">${item.price} ${item.unit}</div>
+        <div class="market-price">${item.priceLabel}</div>
         <button class="market-buy-btn" data-item-id="${item.id}" type="button">
           Sotib olish
         </button>

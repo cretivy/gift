@@ -590,13 +590,13 @@ class MarketBuyRequest(BaseModel):
 
 
 MARKET_CATALOG = {
-    "bear_15": {"name": "🧸 Ayiqcha Gift", "price": 15, "coins_reward": 0},
-    "heart_15": {"name": "💝 Yurakcha Gift", "price": 15, "coins_reward": 0},
-    "rose_25": {"name": "🌹 Atirgul Gift", "price": 25, "coins_reward": 0},
-    "cake_50": {"name": "🎂 Tort Gift", "price": 50, "coins_reward": 0},
-    "bouquet_50": {"name": "💐 Guldasta Gift", "price": 50, "coins_reward": 0},
-    "diamond_100": {"name": "💎 Olmos Gift", "price": 100, "coins_reward": 0},
-    "coins_pack": {"name": "✨ +3 Lumis (LMS)", "price": 5, "coins_reward": 3},
+    "bear_15": {"name": "🧸 Ayiqcha Gift", "stars": 10, "lms": 15, "coins_reward": 0},
+    "heart_15": {"name": "💝 Yurakcha Gift", "stars": 10, "lms": 15, "coins_reward": 0},
+    "rose_25": {"name": "🌹 Atirgul Gift", "stars": 18, "lms": 20, "coins_reward": 0},
+    "cake_50": {"name": "🎂 Tort Gift", "stars": 38, "lms": 30, "coins_reward": 0},
+    "bouquet_50": {"name": "💐 Guldasta Gift", "stars": 38, "lms": 30, "coins_reward": 0},
+    "diamond_100": {"name": "💎 Olmos Gift", "stars": 80, "lms": 50, "coins_reward": 0},
+    "coins_pack": {"name": "✨ +3 Lumis (LMS)", "stars": 5, "lms": 0, "coins_reward": 3},
 }
 
 
@@ -612,20 +612,28 @@ async def api_market_buy(
     if not item:
         raise HTTPException(status_code=404, detail="Mahsulot topilmadi")
 
-    price = item["price"]
+    price_stars = item["stars"]
+    price_lms = item["lms"]
     coins_reward = item["coins_reward"]
 
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            _q("UPDATE gift_wheel_users SET stars = stars - ? WHERE user_id = ? AND stars >= ?"),
-            (price, uid, price),
+            _q(
+                "UPDATE gift_wheel_users SET stars = stars - ?, coins = coins - ? "
+                "WHERE user_id = ? AND stars >= ? AND coins >= ?"
+            ),
+            (price_stars, price_lms, uid, price_stars, price_lms),
         )
         if cur.rowcount == 0:
-            raise HTTPException(status_code=400, detail=f"Stars yetarli emas! ({price} ⭐️ kerak)")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Balans yetarli emas! ({price_stars} ⭐️ + {price_lms} ✨ LMS kerak)",
+            )
         if coins_reward > 0:
             _execute(conn, "UPDATE gift_wheel_users SET coins = coins + ? WHERE user_id = ?", (coins_reward, uid))
-        add_history(conn, uid, f"🛍 Market: {item['name']}", f"-{price} ⭐️")
+        cost_str = f"-{price_stars} ⭐️" + (f" -{price_lms} LMS" if price_lms else "")
+        add_history(conn, uid, f"🛍 Market: {item['name']}", cost_str)
         u = _fetchone(conn, "SELECT full_name, username, coins, stars FROM gift_wheel_users WHERE user_id = ?", (uid,))
         conn.commit()
 
@@ -639,7 +647,7 @@ async def api_market_buy(
                 chat_id=ADMIN_ID,
                 text=(
                     "🛍 <b>MARKETDAN YANGI BUYURTMA!</b>\n\n"
-                    f"🎁 Mahsulot: <b>{item['name']}</b> ({price} ⭐️)\n"
+                    f"🎁 Mahsulot: <b>{item['name']}</b> ({price_stars} ⭐️ + {price_lms} ✨ LMS)\n"
                     f"👤 Foydalanuvchi: <b>{u['full_name']}</b> ({uname})\n"
                     f"🆔 ID: <code>{uid}</code>"
                 ),
