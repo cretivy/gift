@@ -2486,13 +2486,19 @@ async def advance_battle_round(bot: Bot, battle: dict) -> str:
                 pass
 
         if v1 > v2:
-            winner_id, loser_id = m["p1_id"], m["p2_id"]
+            close_battle_match(m["id"], m["p1_id"])
+            eliminate_battle_player(battle["id"], m["p2_id"])
         elif v2 > v1:
-            winner_id, loser_id = m["p2_id"], m["p1_id"]
+            close_battle_match(m["id"], m["p2_id"])
+            eliminate_battle_player(battle["id"], m["p1_id"])
+        elif len(matches) > 1:
+            # Oddiy raundlarda teng bo'lganlarning IKKALASI HAM keyingi raundga o'tadi!
+            close_battle_match(m["id"], 0)
         else:
+            # Finalda (faqat 1 ta juftlik qolganda) teng bo'lsa qur'a bilan hal qilinadi
             winner_id, loser_id = random.choice([(m["p1_id"], m["p2_id"]), (m["p2_id"], m["p1_id"])])
-        close_battle_match(m["id"], winner_id)
-        eliminate_battle_player(battle["id"], loser_id)
+            close_battle_match(m["id"], winner_id)
+            eliminate_battle_player(battle["id"], loser_id)
 
     round_mins = int(battle.get("round_minutes") or 120)
     _, info = await launch_battle_round(bot, battle["id"], battle["round_num"] + 1, round_mins)
