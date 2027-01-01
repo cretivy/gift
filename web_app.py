@@ -40,7 +40,13 @@ async def lifespan(_: FastAPI):
         await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
     except Exception as e:
         logger.warning("Menu button o'rnatilmadi: %s", e)
-    polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
+    polling_task = asyncio.create_task(
+        dp.start_polling(
+            bot,
+            handle_signals=False,
+            allowed_updates=dp.resolve_used_update_types(),
+        )
+    )
     reminder_task = asyncio.create_task(reminder_loop(bot))
     sprint_task = asyncio.create_task(sprint_watcher_loop(bot))
     battle_task = asyncio.create_task(battle_watcher_loop(bot))

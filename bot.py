@@ -23,6 +23,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
     CallbackQuery,
+    ChatMemberUpdated,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
@@ -1035,6 +1036,52 @@ def close_battle_match(match_id: int, winner_id: int) -> None:
             conn,
             "UPDATE gift_battle_matches SET winner_id = ?, is_active = 0 WHERE id = ?",
             (winner_id, match_id),
+        )
+        conn.commit()
+
+
+def remove_voter_from_active_matches(voter_id: int) -> list[dict]:
+    with get_conn() as conn:
+        affected = _fetchall(
+            conn,
+            """
+            SELECT m.*
+            FROM gift_battle_matches m
+            JOIN gift_battle_votes v ON v.match_id = m.id
+            WHERE m.is_active = 1 AND v.voter_id = ?
+            """,
+            (voter_id,),
+        )
+        if affected:
+            _execute(
+                conn,
+                """
+                DELETE FROM gift_battle_votes
+                WHERE voter_id = ?
+                  AND match_id IN (SELECT id FROM gift_battle_matches WHERE is_active = 1)
+                """,
+                (voter_id,),
+            )
+            conn.commit()
+        return affected
+
+
+def get_match_voters(match_id: int) -> list[int]:
+    with get_conn() as conn:
+        rows = _fetchall(
+            conn,
+            "SELECT voter_id FROM gift_battle_votes WHERE match_id = ?",
+            (match_id,),
+        )
+        return [int(r["voter_id"]) for r in rows]
+
+
+def delete_match_vote(match_id: int, voter_id: int) -> None:
+    with get_conn() as conn:
+        _execute(
+            conn,
+            "DELETE FROM gift_battle_votes WHERE match_id = ? AND voter_id = ?",
+            (match_id, voter_id),
         )
         conn.commit()
 
@@ -2089,6 +2136,41 @@ async def cb_battle_vote(callback: CallbackQuery, bot: Bot) -> None:
             pass
 
 
+@router.chat_member()
+async def on_channel_member_update(event: ChatMemberUpdated, bot: Bot) -> None:
+    chat_uname = f"@{event.chat.username}".lower() if event.chat.username else ""
+    target_match = (
+        chat_uname == KANAL_2.lower()
+        or str(event.chat.id) == str(KANAL_2)
+    )
+    if not target_match:
+        return
+
+    new_status = event.new_chat_member.status
+    if new_status in {ChatMemberStatus.LEFT, ChatMemberStatus.KICKED}:
+        voter_id = event.new_chat_member.user.id
+        affected = remove_voter_from_active_matches(voter_id)
+        for m in affected:
+            if m.get("channel_message_id"):
+                v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
+                try:
+                    await bot.edit_message_reply_markup(
+                        chat_id=KANAL_2,
+                        message_id=int(m["channel_message_id"]),
+                        reply_markup=battle_match_keyboard(
+                            m["id"],
+                            m["p1_id"],
+                            m["p1_name"],
+                            m["p2_id"],
+                            m["p2_name"],
+                            v1,
+                            v2,
+                        ),
+                    )
+                except Exception:
+                    pass
+
+
 @router.callback_query(F.data == "admin_battle_menu")
 async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
     if callback.from_user.id != ADMIN_ID:
@@ -2099,6 +2181,7 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
     if not battle:
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
+                [InlineKeyboardButton(text="👥 Botdagi barcha a'zolar bilan boshlash (2 soat/raund)", callback_data="admin_battle_from_all:120")],
                 [InlineKeyboardButton(text="▶️ Boshlash (har raund 1 soat)", callback_data="admin_battle_start_reg:60")],
                 [InlineKeyboardButton(text="▶️ Boshlash (har raund 2 soat — tavsiya)", callback_data="admin_battle_start_reg:120")],
                 [InlineKeyboardButton(text="▶️ Boshlash (har raund 4 soat)", callback_data="admin_battle_start_reg:240")],
@@ -2163,6 +2246,30 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
     )
     if callback.message:
         await callback.message.edit_text("\n".join(lines), reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("admin_battle_from_all:"))
+async def cb_admin_battle_from_all(callback: CallbackQuery, bot: Bot) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    round_minutes = int((callback.data or "admin_battle_from_all:120").split(":")[1])
+    participants = get_all_participants()
+    if len(participants) < 2:
+        await callback.answer("Botda kamida 2 ta qatnashchi bo'lishi kerak!", show_alert=True)
+        return
+
+    await callback.answer("Barcha a'zolar Battle'ga qo'shilmoqda...")
+    battle = start_battle_session(60, round_minutes)
+    for p in participants:
+        add_battle_player(battle["id"], int(p["user_id"]), p["full_name"], p.get("username"))
+
+    _, info = await launch_battle_round(bot, battle["id"], 1, round_minutes)
+    await bot.send_message(
+        chat_id=ADMIN_ID,
+        text=f"⚔️ <b>{len(participants)} nafar</b> bot a'zosi o'rtasida Battle boshlandi!\n\n{info}",
+        reply_markup=admin_panel_keyboard(),
+    )
 
 
 @router.callback_query(F.data.startswith("admin_battle_start_reg:"))
@@ -2290,7 +2397,30 @@ async def launch_battle_round(
 async def advance_battle_round(bot: Bot, battle: dict) -> str:
     matches = get_battle_round_matches(battle["id"], battle["round_num"])
     for m in matches:
+        # Raund yakunida ham kanaldan chiqib ketganlar ovozini bekor qilish
+        for vid in get_match_voters(m["id"]):
+            if not await is_subscribed_to_channel(bot, vid, KANAL_2):
+                delete_match_vote(m["id"], vid)
+
         v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
+        if m.get("channel_message_id"):
+            try:
+                await bot.edit_message_reply_markup(
+                    chat_id=KANAL_2,
+                    message_id=int(m["channel_message_id"]),
+                    reply_markup=battle_match_keyboard(
+                        m["id"],
+                        m["p1_id"],
+                        m["p1_name"],
+                        m["p2_id"],
+                        m["p2_name"],
+                        v1,
+                        v2,
+                    ),
+                )
+            except Exception:
+                pass
+
         if v1 > v2:
             winner_id, loser_id = m["p1_id"], m["p2_id"]
         elif v2 > v1:
