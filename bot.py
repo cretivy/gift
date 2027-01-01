@@ -2334,7 +2334,7 @@ async def cb_admin_battle_post_reg(callback: CallbackQuery, bot: Bot) -> None:
             chat_id=KANAL_2,
             text=(
                 "⚔️ <b>KATTA BATTLE TURNIRI BOSHLANMOQDA!</b> 🔥\n\n"
-                "🎁 <b>Sovrin:</b> 25 Starsli Telegram Gift ⭐️🎁\n\n"
+                "🎁 <b>Sovrin:</b> Eksklyuziv NFT Gift (200,000 so'mlik) 💎🎁\n\n"
                 "⏳ <b>1 soat</b> davomida qatnashchilar yig'iladi, so'ngra "
                 "<b>2 tadan (1v1) Battle</b> boshlanadi! Eng ko'p ovoz yig'gan g'olib bo'ladi! 🏆\n\n"
                 "👇 Qatnashish uchun pastdagi tugmani bosing:"
@@ -2346,6 +2346,16 @@ async def cb_admin_battle_post_reg(callback: CallbackQuery, bot: Bot) -> None:
         await callback.answer(f"❌ Xatolik: {e}", show_alert=True)
 
 
+def get_battle_vote_price(battle_id: int, round_num: int) -> int:
+    matches = get_battle_round_matches(battle_id, round_num)
+    cnt = len(matches)
+    if cnt == 1:
+        return 50
+    if cnt == 2:
+        return 25
+    return 15
+
+
 def format_battle_match_text(
     round_num: int,
     match_idx: int,
@@ -2354,6 +2364,7 @@ def format_battle_match_text(
     p2_label: str,
     p2_tag: str,
     rem_seconds: Optional[int] = None,
+    vote_price: int = 15,
 ) -> str:
     timer_line = ""
     if rem_seconds is not None:
@@ -2369,7 +2380,7 @@ def format_battle_match_text(
         f"        🆚\n"
         f"🔴 <b>{html.escape(p2_label)}</b> ({p2_tag})\n\n"
         f"👇 O'zingiz yoqtirgan qatnashchiga ovoz bering!\n"
-        f"💫 <i>Bot orqali qo'shimcha 1 ovoz = 10 ⭐️</i>"
+        f"💫 <i>Bot orqali qo'shimcha 1 ovoz = {vote_price} ⭐️</i>"
         f"{timer_line}"
     )
 
@@ -2385,7 +2396,7 @@ async def launch_battle_round(
         msg = (
             f"🏆 <b>BATTLE CHEMPIONI ANIQLANDI!</b>\n\n"
             f"🥇 G'olib: <b>{html.escape(champ['full_name'])}</b> ({uname})\n"
-            f"🎁 Sovrin: <b>25 Starsli Telegram Gift ⭐️🎁</b>\n"
+            f"🎁 Sovrin: <b>Eksklyuziv NFT Gift (200,000 so'mlik) 💎🎁</b>\n"
             f"🆔 ID: <code>{champ['user_id']}</code>"
         )
         try:
@@ -2416,6 +2427,9 @@ async def launch_battle_round(
     except Exception:
         pass
 
+    total_pairs = len(alive) // 2
+    vote_price = 50 if total_pairs == 1 else (25 if total_pairs == 2 else 15)
+
     for i in range(0, len(alive) - 1, 2):
         p1 = alive[i]
         p2 = alive[i + 1]
@@ -2430,7 +2444,7 @@ async def launch_battle_round(
             sent_msg = await bot.send_message(
                 chat_id=KANAL_2,
                 text=format_battle_match_text(
-                    round_num, (i // 2) + 1, p1_label, p1_tag, p2_label, p2_tag, round_minutes * 60
+                    round_num, (i // 2) + 1, p1_label, p1_tag, p2_label, p2_tag, round_minutes * 60, vote_price
                 ),
                 reply_markup=battle_match_keyboard(mid, p1["user_id"], p1_label, p2["user_id"], p2_label, 0, 0),
             )
@@ -2448,7 +2462,7 @@ async def launch_battle_round(
                     inline_keyboard=[
                         [InlineKeyboardButton(text="⚔️ Ovoz berish postiga o'tish", url=post_url)],
                         [InlineKeyboardButton(text="📤 Tanishlarga yuborish (Ovoz yig'ish)", url=share_url)],
-                        [InlineKeyboardButton(text="⭐️ +1 Ovoz sotib olish (10 ⭐️)", callback_data=f"buy_bvote:{mid}:{me_p['user_id']}")],
+                        [InlineKeyboardButton(text=f"⭐️ +1 Ovoz sotib olish ({vote_price} ⭐️)", callback_data=f"buy_bvote:{mid}:{me_p['user_id']}")],
                     ]
                 )
                 try:
@@ -2464,7 +2478,7 @@ async def launch_battle_round(
                             f"{header}"
                             f"🎯 Sizning raqibingiz: <b>{html.escape(opp_p['full_name'])}</b>\n"
                             f"⏱ Davomiyligi: <b>{dur_label}</b>\n"
-                            f"🎁 Sovrin: <b>25 Starsli Telegram Gift ⭐️</b>\n\n"
+                            f"🎁 Sovrin: <b>Eksklyuziv NFT Gift (200,000 so'mlik) 💎</b>\n\n"
                             f"📢 Pastdagi tugma orqali tanishlaringizga yuboring — ular <b>{KANAL_2}</b> ga obuna bo'lib sizga ovoz berishsin!"
                         ),
                         reply_markup=post_kb,
@@ -2615,6 +2629,7 @@ async def battle_watcher_loop(bot: Bot) -> None:
                         mins, _ = divmod(rem, 60)
                         channel_slug = KANAL_2.lstrip("@")
                         matches = get_battle_round_matches(battle["id"], battle["round_num"])
+                        vote_price = get_battle_vote_price(battle["id"], battle["round_num"])
                         for m in matches:
                             if not m.get("is_active") or not m.get("channel_message_id"):
                                 continue
@@ -2643,7 +2658,7 @@ async def battle_watcher_loop(bot: Bot) -> None:
                                     inline_keyboard=[
                                         [InlineKeyboardButton(text="⚔️ Ovoz berish postiga o'tish", url=post_url)],
                                         [InlineKeyboardButton(text="📤 Tanishlarga yuborish", url=share_url)],
-                                        [InlineKeyboardButton(text="⭐️ +1 Ovoz sotib olish (10 ⭐️)", callback_data=f"buy_bvote:{m['id']}:{uid}")],
+                                        [InlineKeyboardButton(text=f"⭐️ +1 Ovoz sotib olish ({vote_price} ⭐️)", callback_data=f"buy_bvote:{m['id']}:{uid}")],
                                     ]
                                 )
                                 try:
@@ -2668,6 +2683,7 @@ async def battle_watcher_loop(bot: Bot) -> None:
                             int(p["user_id"]): p for p in get_battle_players(battle["id"])
                         }
                         matches = get_battle_round_matches(battle["id"], battle["round_num"])
+                        vote_price = get_battle_vote_price(battle["id"], battle["round_num"])
                         for idx, m in enumerate(matches, start=1):
                             if not m.get("channel_message_id") or not m.get("is_active"):
                                 continue
@@ -2688,6 +2704,7 @@ async def battle_watcher_loop(bot: Bot) -> None:
                                         m["p2_name"],
                                         p2_tag,
                                         rem_sec,
+                                        vote_price,
                                     ),
                                     reply_markup=battle_match_keyboard(
                                         m["id"],
@@ -2917,13 +2934,14 @@ async def cb_buy_battle_vote(callback: CallbackQuery, bot: Bot) -> None:
         return
 
     await callback.answer()
+    vote_price = get_battle_vote_price(match["battle_id"], match["round_num"])
     await bot.send_invoice(
         chat_id=callback.from_user.id,
         title="⚔️ Battle +1 Ovoz (Boost)",
-        description="Battle jangida o'zingizga +1 qo'shimcha ovoz qo'shish (10 Telegram Stars)",
+        description=f"Battle jangida o'zingizga +1 qo'shimcha ovoz qo'shish ({vote_price} Telegram Stars)",
         payload=f"bvote_buy:{match_id}:{target_id}",
         currency="XTR",
-        prices=[LabeledPrice(label="+1 Battle Ovoz", amount=10)],
+        prices=[LabeledPrice(label="+1 Battle Ovoz", amount=vote_price)],
     )
 
 
