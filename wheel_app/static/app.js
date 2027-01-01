@@ -7,14 +7,14 @@ if (tg) {
 }
 
 const SECTORS = [
-  { label: "+2 ⭐️", isWin: true, color: "#FFD700", textColor: "#000000" },
+  { label: "+15 ⭐️", isWin: true, color: "#FFD700", textColor: "#000000" },
   { label: "Bo'sh", isWin: false, color: "#232846", textColor: "#FFFFFF" },
-  { label: "0 ⭐️", isWin: false, color: "#3b2c7a", textColor: "#FFFFFF" },
+  { label: "+2 ⭐️", isWin: true, color: "#7B61FF", textColor: "#FFFFFF" },
   { label: "Bo'sh", isWin: false, color: "#232846", textColor: "#FFFFFF" },
-  { label: "+2 ⭐️", isWin: true, color: "#FFD700", textColor: "#000000" },
+  { label: "+5 ⭐️", isWin: true, color: "#FFD700", textColor: "#000000" },
   { label: "0 ⭐️", isWin: false, color: "#3b2c7a", textColor: "#FFFFFF" },
+  { label: "+1 🪙", isWin: true, color: "#2ee59d", textColor: "#000000" },
   { label: "Bo'sh", isWin: false, color: "#232846", textColor: "#FFFFFF" },
-  { label: "0 ⭐️", isWin: false, color: "#3b2c7a", textColor: "#FFFFFF" },
 ];
 
 let state = {
@@ -291,6 +291,7 @@ async function handleCoinSpin() {
     state.coins = res.coins;
     updateUI();
     animateWheelToSector(res.sector_index, () => {
+      state.coins = res.coins;
       state.stars = res.stars;
       state.history = res.history || state.history;
       updateUI();
@@ -298,6 +299,9 @@ async function handleCoinSpin() {
         haptic("success");
         launchConfetti();
         showResultBanner(res.won_stars, `🎉 Tabriklaymiz! +${res.won_stars} ⭐️ Stars yutdingiz!`);
+      } else if (res.won_coins > 0) {
+        haptic("success");
+        showResultBanner(1, `🪙 +${res.won_coins} Coin qaytib tushdi! Yana aylantiring!`);
       } else {
         haptic("warning");
         showResultBanner(0, "😔 Omadingiz kelmadi. Yana urinib ko‘ring!");

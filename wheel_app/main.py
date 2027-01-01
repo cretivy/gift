@@ -50,8 +50,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "")
 DISABLE_POLLING = os.getenv("DISABLE_POLLING", "0") == "1"
 WHEEL_ADMIN_ONLY = os.getenv("WHEEL_ADMIN_ONLY", "1") == "1"
 
-WIN_SECTORS = [0, 4]
-LOSE_SECTORS = [1, 2, 3, 5, 6, 7]
+LOSE_SECTORS = [1, 3, 5, 7]
 # ==============================================================================
 
 logging.basicConfig(level=logging.INFO)
@@ -429,18 +428,44 @@ async def api_me(
     }
 
 
-def _run_fair_spin(user_id: int, cost_label: str) -> tuple[int, int]:
-    """90% bo'sh, 10% +2 Stars — natija faqat serverda hisoblanadi."""
-    won = 2 if random.random() < 0.10 else 0
-    sector_index = random.choice(WIN_SECTORS if won > 0 else LOSE_SECTORS)
+def _run_fair_spin(user_id: int, cost_label: str, is_paid: bool = False) -> tuple[int, int, int]:
+    """Natija faqat serverda hisoblanadi."""
+    r = random.random()
+    won_stars = 0
+    won_coins = 0
+
+    if is_paid:
+        # 3 Stars pullik aylantirish: +15 (4%), +5 (24%), +2 (10%), Bo'sh (62%)
+        if r < 0.04:
+            won_stars, sector_index = 15, 0
+        elif r < 0.28:
+            won_stars, sector_index = 5, 4
+        elif r < 0.38:
+            won_stars, sector_index = 2, 2
+        else:
+            sector_index = random.choice(LOSE_SECTORS)
+    else:
+        # 1 Coin bepul aylantirish: +5 (1%), +2 (7%), +1 Coin (10%), Bo'sh (82%)
+        if r < 0.01:
+            won_stars, sector_index = 5, 4
+        elif r < 0.08:
+            won_stars, sector_index = 2, 2
+        elif r < 0.18:
+            won_coins, sector_index = 1, 6
+        else:
+            sector_index = random.choice(LOSE_SECTORS)
+
     with get_conn() as conn:
-        if won > 0:
-            _execute(conn, "UPDATE gift_wheel_users SET stars = stars + ? WHERE user_id = ?", (won, user_id))
-            add_history(conn, user_id, f"🎡 Yutuq ({cost_label})", f"+{won} ⭐️")
+        if won_stars > 0:
+            _execute(conn, "UPDATE gift_wheel_users SET stars = stars + ? WHERE user_id = ?", (won_stars, user_id))
+            add_history(conn, user_id, f"🎡 Yutuq ({cost_label})", f"+{won_stars} ⭐️")
+        elif won_coins > 0:
+            _execute(conn, "UPDATE gift_wheel_users SET coins = coins + ? WHERE user_id = ?", (won_coins, user_id))
+            add_history(conn, user_id, f"🎡 Bonus ({cost_label})", f"+{won_coins} 🪙")
         else:
             add_history(conn, user_id, f"🎡 Aylantirish ({cost_label})", "Bo'sh")
         conn.commit()
-    return sector_index, won
+    return sector_index, won_stars, won_coins
 
 
 @app.post("/api/spin/coin")
@@ -457,19 +482,20 @@ async def api_spin_coin(
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            _q("UPDATE gift_wheel_users SET coins = coins - 2 WHERE user_id = ? AND coins >= 2"),
+            _q("UPDATE gift_wheel_users SET coins = coins - 1 WHERE user_id = ? AND coins >= 1"),
             (uid,),
         )
         conn.commit()
         if cur.rowcount == 0:
-            raise HTTPException(status_code=400, detail="Coin yetarli emas! Kamida 2 🪙 kerak.")
+            raise HTTPException(status_code=400, detail="Coin yetarli emas! Kamida 1 🪙 kerak.")
 
-    sector_index, won = _run_fair_spin(uid, "2 Coin")
+    sector_index, won_stars, won_coins = _run_fair_spin(uid, "1 Coin", is_paid=False)
     with get_conn() as conn:
         u = _fetchone(conn, "SELECT coins, stars FROM gift_wheel_users WHERE user_id = ?", (uid,))
     return {
         "sector_index": sector_index,
-        "won_stars": won,
+        "won_stars": won_stars,
+        "won_coins": won_coins,
         "coins": u["coins"],
         "stars": u["stars"],
         "history": get_history(uid),
@@ -536,12 +562,13 @@ async def api_spin_stars_execute(
     else:
         raise HTTPException(status_code=400, detail="To'lov hali tasdiqlanmadi.")
 
-    sector_index, won = _run_fair_spin(uid, "3 Stars")
+    sector_index, won_stars, won_coins = _run_fair_spin(uid, "3 Stars", is_paid=True)
     with get_conn() as conn:
         u = _fetchone(conn, "SELECT coins, stars FROM gift_wheel_users WHERE user_id = ?", (uid,))
     return {
         "sector_index": sector_index,
-        "won_stars": won,
+        "won_stars": won_stars,
+        "won_coins": won_coins,
         "coins": u["coins"],
         "stars": u["stars"],
         "history": get_history(uid),
