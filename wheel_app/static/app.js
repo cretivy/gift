@@ -13,7 +13,7 @@ const SECTORS = [
   { label: "Bo'sh", color1: "#1c223b", color2: "#131729", textColor: "#FFFFFF" },
   { label: "+5 ⭐️", color1: "#FFD700", color2: "#e08900", textColor: "#000000" },
   { label: "0 ⭐️", color1: "#2f245e", color2: "#1d153d", textColor: "#FFFFFF" },
-  { label: "+1 🪙", color1: "#36f0a7", color2: "#12b878", textColor: "#000000" },
+  { label: "+1 ✨", color1: "#36f0a7", color2: "#12b878", textColor: "#000000" },
   { label: "Bo'sh", color1: "#1c223b", color2: "#131729", textColor: "#FFFFFF" },
 ];
 
@@ -24,7 +24,7 @@ const MARKET_ITEMS = [
   { id: "cake_50", emoji: "🎂", name: "Tort Gift", price: 50, unit: "⭐️" },
   { id: "bouquet_50", emoji: "💐", name: "Guldasta Gift", price: 50, unit: "⭐️" },
   { id: "diamond_100", emoji: "💎", name: "Olmos Gift", price: 100, unit: "⭐️" },
-  { id: "coins_pack", emoji: "🪙", name: "+3 Coin", price: 5, unit: "⭐️" },
+  { id: "coins_pack", emoji: "✨", name: "+3 Lumis (LMS)", price: 5, unit: "⭐️" },
 ];
 
 let state = {
@@ -262,7 +262,7 @@ function updateUI() {
     friendsEl.innerHTML = state.friends
       .map(
         (f) =>
-          `<li><span>👤 ${f.full_name}</span><span class="gold-text">+1 🪙</span></li>`
+          `<li><span>👤 ${f.full_name}</span><span class="gold-text">+1 ✨ LMS</span></li>`
       )
       .join("");
   }
@@ -337,7 +337,7 @@ async function handleCoinSpin() {
         showResultBanner(res.won_stars, `🎉 Tabriklaymiz! +${res.won_stars} ⭐️ Stars yutdingiz!`);
       } else if (res.won_coins > 0) {
         haptic("success");
-        showResultBanner(1, `🪙 +${res.won_coins} Coin qaytib tushdi! Yana aylantiring!`);
+        showResultBanner(1, `✨ +${res.won_coins} Lumis (LMS) qaytib tushdi! Yana aylantiring!`);
       } else {
         haptic("warning");
         showResultBanner(0, "😔 Omadingiz kelmadi. Yana urinib ko‘ring!");

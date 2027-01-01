@@ -262,7 +262,7 @@ def reward_referrer_if_needed(user_id: int) -> Optional[int]:
         ref_id = int(u["referred_by"])
         _execute(conn, "UPDATE gift_wheel_users SET ref_rewarded = 1 WHERE user_id = ?", (user_id,))
         _execute(conn, "UPDATE gift_wheel_users SET coins = coins + 1 WHERE user_id = ?", (ref_id,))
-        add_history(conn, ref_id, f"👥 Do'st ({u['full_name']})", "+1 🪙")
+        add_history(conn, ref_id, f"👥 Do'st ({u['full_name']})", "+1 ✨ LMS")
         conn.commit()
         return ref_id
 
@@ -406,7 +406,7 @@ async def api_me(
             try:
                 await bot.send_message(
                     chat_id=ref_id,
-                    text=f"🥳 <b>{full_name}</b> kanallarga obuna bo'ldi! Sizga <b>+1 🪙 Coin</b> berildi.",
+                    text=f"🥳 <b>{full_name}</b> kanallarga obuna bo'ldi! Sizga <b>+1 ✨ Lumis (LMS)</b> berildi.",
                 )
             except Exception:
                 pass
@@ -461,7 +461,7 @@ def _run_fair_spin(user_id: int, cost_label: str, is_paid: bool = False) -> tupl
             add_history(conn, user_id, f"🎡 Yutuq ({cost_label})", f"+{won_stars} ⭐️")
         elif won_coins > 0:
             _execute(conn, "UPDATE gift_wheel_users SET coins = coins + ? WHERE user_id = ?", (won_coins, user_id))
-            add_history(conn, user_id, f"🎡 Bonus ({cost_label})", f"+{won_coins} 🪙")
+            add_history(conn, user_id, f"🎡 Bonus ({cost_label})", f"+{won_coins} ✨ LMS")
         else:
             add_history(conn, user_id, f"🎡 Aylantirish ({cost_label})", "Bo'sh")
         conn.commit()
@@ -487,9 +487,9 @@ async def api_spin_coin(
         )
         conn.commit()
         if cur.rowcount == 0:
-            raise HTTPException(status_code=400, detail="Coin yetarli emas! Kamida 1 🪙 kerak.")
+            raise HTTPException(status_code=400, detail="Lumis (LMS) yetarli emas! Kamida 1 ✨ kerak.")
 
-    sector_index, won_stars, won_coins = _run_fair_spin(uid, "1 Coin", is_paid=False)
+    sector_index, won_stars, won_coins = _run_fair_spin(uid, "1 LMS", is_paid=False)
     with get_conn() as conn:
         u = _fetchone(conn, "SELECT coins, stars FROM gift_wheel_users WHERE user_id = ?", (uid,))
     return {
@@ -586,7 +586,7 @@ MARKET_CATALOG = {
     "cake_50": {"name": "🎂 Tort Gift", "price": 50, "coins_reward": 0},
     "bouquet_50": {"name": "💐 Guldasta Gift", "price": 50, "coins_reward": 0},
     "diamond_100": {"name": "💎 Olmos Gift", "price": 100, "coins_reward": 0},
-    "coins_pack": {"name": "🪙 +3 Coin", "price": 5, "coins_reward": 3},
+    "coins_pack": {"name": "✨ +3 Lumis (LMS)", "price": 5, "coins_reward": 3},
 }
 
 
