@@ -6,6 +6,7 @@ import random
 import sqlite3
 from datetime import datetime, timedelta
 from typing import Any, Optional
+from urllib.parse import quote
 
 try:
     import psycopg2
@@ -16,7 +17,7 @@ except ImportError:
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ChatMemberStatus, ParseMode
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -2274,6 +2275,7 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="🔄 Natijalarni yangilash", callback_data="admin_battle_menu")],
+            [InlineKeyboardButton(text="📢 Qolib ketgan janglarni kanalga tashlash", callback_data="admin_battle_repost_missing")],
             [InlineKeyboardButton(text="🏁 Raundni yakunlash → Keyingi raund", callback_data="admin_battle_next_round")],
             [InlineKeyboardButton(text="🛑 Battle'ni tugatish", callback_data="admin_battle_finish")],
         ]
@@ -2354,6 +2356,18 @@ def get_battle_vote_price(battle_id: int, round_num: int) -> int:
     if cnt == 2:
         return 25
     return 15
+
+
+async def safe_send_message(bot: Bot, **kwargs) -> Optional[Message]:
+    for attempt in range(3):
+        try:
+            return await bot.send_message(**kwargs)
+        except TelegramRetryAfter as e:
+            await asyncio.sleep(e.retry_after + 1)
+        except Exception as e:
+            logger.error("Xabar yuborishda xatolik (%s): %s", kwargs.get("chat_id"), e)
+            return None
+    return None
 
 
 def format_battle_match_text(
@@ -2441,18 +2455,20 @@ async def launch_battle_round(
         p1_tag = f"@{p1['username']}" if p1["username"] else html.escape(p1_label)
         p2_tag = f"@{p2['username']}" if p2["username"] else html.escape(p2_label)
         try:
-            sent_msg = await bot.send_message(
+            sent_msg = await safe_send_message(
+                bot,
                 chat_id=KANAL_2,
                 text=format_battle_match_text(
                     round_num, (i // 2) + 1, p1_label, p1_tag, p2_label, p2_tag, round_minutes * 60, vote_price
                 ),
                 reply_markup=battle_match_keyboard(mid, p1["user_id"], p1_label, p2["user_id"], p2_label, 0, 0),
             )
-            set_battle_match_message(mid, sent_msg.message_id)
-            from urllib.parse import quote
-
-            channel_slug = KANAL_2.lstrip("@")
-            post_url = f"https://t.me/{channel_slug}/{sent_msg.message_id}" if KANAL_2.startswith("@") else build_channel_url(KANAL_2, KANAL_2_LINK)
+            if sent_msg:
+                set_battle_match_message(mid, sent_msg.message_id)
+                channel_slug = KANAL_2.lstrip("@")
+                post_url = f"https://t.me/{channel_slug}/{sent_msg.message_id}" if KANAL_2.startswith("@") else build_channel_url(KANAL_2, KANAL_2_LINK)
+            else:
+                post_url = build_channel_url(KANAL_2, KANAL_2_LINK)
             for me_p, opp_p in ((p1, p2), (p2, p1)):
                 share_msg = quote(
                     f"⚔️ Battle'da qatnashyapman! Menga ovoz berib yuboring (avval {KANAL_2} kanaliga obuna bo'ling) 👇"
@@ -2488,7 +2504,7 @@ async def launch_battle_round(
                 await asyncio.sleep(0.05)
         except Exception as e:
             logger.error("Battle post yuborishda xatolik: %s", e)
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(3.1)
 
     if len(alive) % 2 == 1:
         lucky = alive[-1]
@@ -2590,6 +2606,54 @@ async def cb_admin_battle_next_round(callback: CallbackQuery, bot: Bot) -> None:
     await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
 
 
+@router.callback_query(F.data == "admin_battle_repost_missing")
+async def cb_admin_battle_repost_missing(callback: CallbackQuery, bot: Bot) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    battle = get_active_battle()
+    if not battle or battle["status"] != "fighting":
+        await callback.answer("Faol raund yo'q.", show_alert=True)
+        return
+    await callback.answer("Tekshirilmoqda...")
+    matches = get_battle_round_matches(battle["id"], battle["round_num"])
+    players_map = {int(p["user_id"]): p for p in get_battle_players(battle["id"])}
+    vote_price = get_battle_vote_price(battle["id"], battle["round_num"])
+    rem_sec = 3600
+    if battle.get("round_ends_at"):
+        rem_sec = max(0, int((datetime.fromisoformat(battle["round_ends_at"]) - datetime.now()).total_seconds()))
+
+    posted = 0
+    for idx, m in enumerate(matches, start=1):
+        if m.get("channel_message_id"):
+            continue
+        p1_info = players_map.get(int(m["p1_id"]), {})
+        p2_info = players_map.get(int(m["p2_id"]), {})
+        p1_tag = f"@{p1_info['username']}" if p1_info.get("username") else html.escape(m["p1_name"])
+        p2_tag = f"@{p2_info['username']}" if p2_info.get("username") else html.escape(m["p2_name"])
+        v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
+        sent_msg = await safe_send_message(
+            bot,
+            chat_id=KANAL_2,
+            text=format_battle_match_text(
+                battle["round_num"], idx, m["p1_name"], p1_tag, m["p2_name"], p2_tag, rem_sec, vote_price
+            ),
+            reply_markup=battle_match_keyboard(
+                m["id"], m["p1_id"], m["p1_name"], m["p2_id"], m["p2_name"], v1, v2
+            ),
+        )
+        if sent_msg:
+            set_battle_match_message(m["id"], sent_msg.message_id)
+            posted += 1
+        await asyncio.sleep(3.1)
+
+    await bot.send_message(
+        chat_id=ADMIN_ID,
+        text=f"✅ Tekshirildi: qolib ketgan <b>{posted} ta</b> jang {KANAL_2} ga tashlandi!",
+        reply_markup=admin_panel_keyboard(),
+    )
+
+
 @router.callback_query(F.data == "admin_battle_finish")
 async def cb_admin_battle_finish(callback: CallbackQuery) -> None:
     if callback.from_user.id != ADMIN_ID:
@@ -2677,8 +2741,8 @@ async def battle_watcher_loop(bot: Bot) -> None:
                                     pass
                                 await asyncio.sleep(0.05)
 
-                    if rem_sec > 0 and tick_counter % 6 == 0:
-                        # Har 60 soniyada kanaldagi jang postlari tagidagi teskari sanoqni yangilash
+                    if rem_sec > 0 and tick_counter % 12 == 0:
+                        # Har 2 daqiqada kanaldagi jang postlari tagidagi teskari sanoqni yangilash
                         players_map = {
                             int(p["user_id"]): p for p in get_battle_players(battle["id"])
                         }
@@ -2716,9 +2780,11 @@ async def battle_watcher_loop(bot: Bot) -> None:
                                         v2,
                                     ),
                                 )
+                            except TelegramRetryAfter as e:
+                                await asyncio.sleep(e.retry_after + 1)
                             except Exception:
                                 pass
-                            await asyncio.sleep(0.25)
+                            await asyncio.sleep(1.5)
         except Exception as e:
             logger.error("Battle watcher xatosi: %s", e)
         tick_counter += 1
