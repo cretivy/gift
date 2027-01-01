@@ -413,9 +413,11 @@ async def api_me(
         user = ensure_user(uid, full_name, tg_user.get("username"))
 
     bot_uname = await get_bot_username()
+    is_admin = uid == ADMIN_ID
     return {
         "user_id": uid,
-        "coins": user["coins"],
+        "is_admin": is_admin,
+        "coins": 999999 if is_admin else user["coins"],
         "stars": user["stars"],
         "subscribed": subscribed,
         "ref_link": f"https://t.me/{bot_uname}?start={uid}",
@@ -486,18 +488,20 @@ async def api_spin_coin(
     tg_user = verify_telegram_init_data(x_telegram_init_data or init_data)
     uid = int(tg_user["id"])
 
-    if not await is_user_subscribed(uid):
-        raise HTTPException(status_code=403, detail="Avval kanallarga obuna bo'ling!")
+    is_admin = uid == ADMIN_ID
+    if not is_admin:
+        if not await is_user_subscribed(uid):
+            raise HTTPException(status_code=403, detail="Avval kanallarga obuna bo'ling!")
 
-    with get_conn() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            _q("UPDATE gift_wheel_users SET coins = coins - 1 WHERE user_id = ? AND coins >= 1"),
-            (uid,),
-        )
-        conn.commit()
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=400, detail="Lumis (LMS) yetarli emas! Kamida 1 ✨ kerak.")
+        with get_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                _q("UPDATE gift_wheel_users SET coins = coins - 1 WHERE user_id = ? AND coins >= 1"),
+                (uid,),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=400, detail="Lumis (LMS) yetarli emas! Kamida 1 ✨ kerak.")
 
     sector_index, won_stars, won_coins = _run_fair_spin(uid, "1 LMS", is_paid=False)
     with get_conn() as conn:
@@ -506,7 +510,7 @@ async def api_spin_coin(
         "sector_index": sector_index,
         "won_stars": won_stars,
         "won_coins": won_coins,
-        "coins": u["coins"],
+        "coins": 999999 if is_admin else u["coins"],
         "stars": u["stars"],
         "history": get_history(uid),
     }
@@ -616,6 +620,9 @@ async def api_market_buy(
     price_lms = item["lms"]
     coins_reward = item["coins_reward"]
 
+    is_admin = uid == ADMIN_ID
+    effective_lms = 0 if is_admin else price_lms
+
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
@@ -623,7 +630,7 @@ async def api_market_buy(
                 "UPDATE gift_wheel_users SET stars = stars - ?, coins = coins - ? "
                 "WHERE user_id = ? AND stars >= ? AND coins >= ?"
             ),
-            (price_stars, price_lms, uid, price_stars, price_lms),
+            (price_stars, effective_lms, uid, price_stars, effective_lms),
         )
         if cur.rowcount == 0:
             raise HTTPException(
@@ -656,7 +663,7 @@ async def api_market_buy(
             logger.error("Market buyurtma xabari yuborilmadi: %s", e)
 
     return {
-        "coins": u["coins"],
+        "coins": 999999 if is_admin else u["coins"],
         "stars": u["stars"],
         "history": get_history(uid),
         "message": msg,

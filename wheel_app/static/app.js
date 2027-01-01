@@ -235,7 +235,7 @@ function animateWheelToSector(sectorIndex, onDone) {
 }
 
 function updateUI() {
-  document.getElementById("coin-balance").textContent = state.coins;
+  document.getElementById("coin-balance").textContent = state.coins >= 999999 ? "∞" : state.coins;
   document.getElementById("star-balance").textContent = state.stars;
   document.getElementById("wallet-stars").textContent = state.stars;
 
