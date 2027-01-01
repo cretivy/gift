@@ -2312,6 +2312,33 @@ async def cb_admin_battle_post_reg(callback: CallbackQuery, bot: Bot) -> None:
         await callback.answer(f"❌ Xatolik: {e}", show_alert=True)
 
 
+def format_battle_match_text(
+    round_num: int,
+    match_idx: int,
+    p1_label: str,
+    p1_tag: str,
+    p2_label: str,
+    p2_tag: str,
+    rem_seconds: Optional[int] = None,
+) -> str:
+    timer_line = ""
+    if rem_seconds is not None:
+        if rem_seconds <= 0:
+            timer_line = "\n⏳ <b>Vaqt tugadi! Natijalar hisoblanmoqda...</b>"
+        else:
+            hrs, rem = divmod(rem_seconds, 3600)
+            mins, _ = divmod(rem, 60)
+            timer_line = f"\n⏳ <b>Tugashiga:</b> {hrs:02d} soat {mins:02d} daq qoldi"
+    return (
+        f"⚔️ <b>{round_num}-raund | Jang #{match_idx}</b>\n\n"
+        f"🔵 <b>{html.escape(p1_label)}</b> ({p1_tag})\n"
+        f"        🆚\n"
+        f"🔴 <b>{html.escape(p2_label)}</b> ({p2_tag})\n\n"
+        f"👇 O'zingiz yoqtirgan qatnashchiga ovoz bering!"
+        f"{timer_line}"
+    )
+
+
 async def launch_battle_round(
     bot: Bot, battle_id: int, round_num: int, round_minutes: int = 120
 ) -> tuple[bool, str]:
@@ -2367,12 +2394,8 @@ async def launch_battle_round(
         try:
             sent_msg = await bot.send_message(
                 chat_id=KANAL_2,
-                text=(
-                    f"⚔️ <b>{round_num}-raund | Jang #{(i // 2) + 1}</b>\n\n"
-                    f"🔵 <b>{html.escape(p1_label)}</b> ({p1_tag})\n"
-                    f"        🆚\n"
-                    f"🔴 <b>{html.escape(p2_label)}</b> ({p2_tag})\n\n"
-                    f"👇 O'zingiz yoqtirgan qatnashchiga ovoz bering!"
+                text=format_battle_match_text(
+                    round_num, (i // 2) + 1, p1_label, p1_tag, p2_label, p2_tag, round_minutes * 60
                 ),
                 reply_markup=battle_match_keyboard(mid, p1["user_id"], p1_label, p2["user_id"], p2_label, 0, 0),
             )
@@ -2519,6 +2542,7 @@ async def cb_admin_battle_finish(callback: CallbackQuery) -> None:
 
 
 async def battle_watcher_loop(bot: Bot) -> None:
+    tick_counter = 0
     while True:
         try:
             battle = get_active_battle()
@@ -2531,11 +2555,53 @@ async def battle_watcher_loop(bot: Bot) -> None:
                         await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
                 elif battle["status"] == "fighting" and battle.get("round_ends_at"):
                     r_ends = datetime.fromisoformat(battle["round_ends_at"])
-                    if datetime.now() >= r_ends:
+                    rem_sec = int((r_ends - datetime.now()).total_seconds())
+                    if rem_sec <= 0:
                         info = await advance_battle_round(bot, battle)
                         await bot.send_message(chat_id=ADMIN_ID, text=info, reply_markup=admin_panel_keyboard())
+                    elif tick_counter % 6 == 0:
+                        # Har 60 soniyada kanaldagi jang postlari tagidagi teskari sanoqni yangilash
+                        players_map = {
+                            int(p["user_id"]): p for p in get_battle_players(battle["id"])
+                        }
+                        matches = get_battle_round_matches(battle["id"], battle["round_num"])
+                        for idx, m in enumerate(matches, start=1):
+                            if not m.get("channel_message_id") or not m.get("is_active"):
+                                continue
+                            p1_info = players_map.get(int(m["p1_id"]), {})
+                            p2_info = players_map.get(int(m["p2_id"]), {})
+                            p1_tag = f"@{p1_info['username']}" if p1_info.get("username") else html.escape(m["p1_name"])
+                            p2_tag = f"@{p2_info['username']}" if p2_info.get("username") else html.escape(m["p2_name"])
+                            v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
+                            try:
+                                await bot.edit_message_text(
+                                    chat_id=KANAL_2,
+                                    message_id=int(m["channel_message_id"]),
+                                    text=format_battle_match_text(
+                                        battle["round_num"],
+                                        idx,
+                                        m["p1_name"],
+                                        p1_tag,
+                                        m["p2_name"],
+                                        p2_tag,
+                                        rem_sec,
+                                    ),
+                                    reply_markup=battle_match_keyboard(
+                                        m["id"],
+                                        m["p1_id"],
+                                        m["p1_name"],
+                                        m["p2_id"],
+                                        m["p2_name"],
+                                        v1,
+                                        v2,
+                                    ),
+                                )
+                            except Exception:
+                                pass
+                            await asyncio.sleep(0.25)
         except Exception as e:
             logger.error("Battle watcher xatosi: %s", e)
+        tick_counter += 1
         await asyncio.sleep(10)
 
 
