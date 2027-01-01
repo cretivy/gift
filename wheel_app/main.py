@@ -50,7 +50,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "")
 DISABLE_POLLING = os.getenv("DISABLE_POLLING", "0") == "1"
 WHEEL_ADMIN_ONLY = os.getenv("WHEEL_ADMIN_ONLY", "1") == "1"
 
-LOSE_SECTORS = [1, 3, 5, 7]
+LOSE_SECTORS = [1, 5]
 # ==============================================================================
 
 logging.basicConfig(level=logging.INFO)
@@ -435,22 +435,32 @@ def _run_fair_spin(user_id: int, cost_label: str, is_paid: bool = False) -> tupl
     won_coins = 0
 
     if is_paid:
-        # 3 Stars pullik aylantirish: +15 (4%), +5 (24%), +2 (10%), Bo'sh (62%)
-        if r < 0.04:
-            won_stars, sector_index = 15, 0
-        elif r < 0.28:
-            won_stars, sector_index = 5, 4
-        elif r < 0.38:
-            won_stars, sector_index = 2, 2
+        # 3 Stars pullik aylantirish
+        if r < 0.005:
+            won_stars, sector_index = 50, 0
+        elif r < 0.020:
+            won_stars, sector_index = 25, 4
+        elif r < 0.060:
+            won_stars, sector_index = 15, 2
+        elif r < 0.180:
+            won_stars, sector_index = 5, 3
+        elif r < 0.330:
+            won_stars, sector_index = 2, 7
         else:
             sector_index = random.choice(LOSE_SECTORS)
     else:
-        # 1 Coin bepul aylantirish: +5 (1%), +2 (7%), +1 Coin (10%), Bo'sh (82%)
-        if r < 0.01:
-            won_stars, sector_index = 5, 4
-        elif r < 0.08:
-            won_stars, sector_index = 2, 2
-        elif r < 0.18:
+        # 1 LMS bepul aylantirish
+        if r < 0.001:
+            won_stars, sector_index = 50, 0
+        elif r < 0.004:
+            won_stars, sector_index = 25, 4
+        elif r < 0.010:
+            won_stars, sector_index = 15, 2
+        elif r < 0.025:
+            won_stars, sector_index = 5, 3
+        elif r < 0.075:
+            won_stars, sector_index = 2, 7
+        elif r < 0.175:
             won_coins, sector_index = 1, 6
         else:
             sector_index = random.choice(LOSE_SECTORS)

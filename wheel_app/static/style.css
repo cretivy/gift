@@ -335,17 +335,21 @@ body {
 }
 
 .btn-gold {
-  background: linear-gradient(135deg, var(--gold), var(--gold-2));
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #ffe347, #ff9500);
   color: #110e04;
   font-weight: 800;
-  box-shadow: 0 8px 24px rgba(255, 215, 0, 0.25);
+  box-shadow: 0 8px 26px rgba(255, 196, 0, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.6);
 }
 
 .btn-violet {
-  background: linear-gradient(135deg, var(--violet), var(--violet-2));
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #8b5cf6, #ec4899);
   color: #ffffff;
   font-weight: 800;
-  box-shadow: 0 8px 24px rgba(123, 97, 255, 0.35);
+  box-shadow: 0 8px 26px rgba(139, 92, 246, 0.42), inset 0 1px 1px rgba(255, 255, 255, 0.35);
 }
 
 .btn-dark {

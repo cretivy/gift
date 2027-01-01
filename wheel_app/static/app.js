@@ -7,14 +7,14 @@ if (tg) {
 }
 
 const SECTORS = [
-  { label: "+15 ⭐️", color1: "#FFE14D", color2: "#FF9900", textColor: "#000000" },
-  { label: "Bo'sh", color1: "#1c223b", color2: "#131729", textColor: "#FFFFFF" },
-  { label: "+2 ⭐️", color1: "#8b72ff", color2: "#5e43e6", textColor: "#FFFFFF" },
-  { label: "Bo'sh", color1: "#1c223b", color2: "#131729", textColor: "#FFFFFF" },
-  { label: "+5 ⭐️", color1: "#FFD700", color2: "#e08900", textColor: "#000000" },
-  { label: "0 ⭐️", color1: "#2f245e", color2: "#1d153d", textColor: "#FFFFFF" },
-  { label: "+1 ✨", color1: "#36f0a7", color2: "#12b878", textColor: "#000000" },
-  { label: "Bo'sh", color1: "#1c223b", color2: "#131729", textColor: "#FFFFFF" },
+  { label: "+50 ⭐️", color1: "#FFE347", color2: "#FF8C00", textColor: "#000000" },
+  { label: "Bo'sh", color1: "#1c223b", color2: "#0f1324", textColor: "#FFFFFF" },
+  { label: "+15 ⭐️", color1: "#a855f7", color2: "#6d28d9", textColor: "#FFFFFF" },
+  { label: "+5 ⭐️", color1: "#fcd34d", color2: "#d97706", textColor: "#000000" },
+  { label: "+25 ⭐️", color1: "#fb7185", color2: "#be123c", textColor: "#FFFFFF" },
+  { label: "Bo'sh", color1: "#1c223b", color2: "#0f1324", textColor: "#FFFFFF" },
+  { label: "+1 ✨", color1: "#34d399", color2: "#059669", textColor: "#000000" },
+  { label: "+2 ⭐️", color1: "#38bdf8", color2: "#0284c7", textColor: "#000000" },
 ];
 
 const MARKET_ITEMS = [
