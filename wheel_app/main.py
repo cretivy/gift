@@ -48,6 +48,7 @@ WEBAPP_URL = os.getenv("WEBAPP_URL", "https://gift-bot-proxy.abdullayevakobir-12
 DB_PATH = os.getenv("WHEEL_DB_PATH", "wheel_game.db")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 DISABLE_POLLING = os.getenv("DISABLE_POLLING", "0") == "1"
+WHEEL_ADMIN_ONLY = os.getenv("WHEEL_ADMIN_ONLY", "1") == "1"
 
 WIN_SECTORS = [0, 4]
 LOSE_SECTORS = [1, 2, 3, 5, 6, 7]
@@ -289,7 +290,10 @@ def verify_telegram_init_data(init_data: str) -> dict:
     user_json = parsed.get("user")
     if not user_json:
         raise HTTPException(status_code=401, detail="Foydalanuvchi topilmadi")
-    return json.loads(user_json)
+    tg_user = json.loads(user_json)
+    if WHEEL_ADMIN_ONLY and int(tg_user["id"]) != ADMIN_ID:
+        raise HTTPException(status_code=403, detail="Mini App hozircha faqat admin uchun ochiq!")
+    return tg_user
 
 
 async def is_user_subscribed(user_id: int) -> bool:

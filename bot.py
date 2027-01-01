@@ -1112,6 +1112,7 @@ def main_menu_keyboard(user_id: int) -> ReplyKeyboardMarkup:
         ],
     ]
     if user_id == ADMIN_ID:
+        keyboard.insert(0, [KeyboardButton(text="🎡 Omad Charxpalagi")])
         keyboard.append([KeyboardButton(text="⚙️ Admin panel")])
     return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)
 
@@ -1510,6 +1511,8 @@ async def cb_start_participate(callback: CallbackQuery, bot: Bot) -> None:
 
 @router.message(F.text == "🎡 Omad Charxpalagi")
 async def menu_open_wheel_app(message: Message) -> None:
+    if not message.from_user or message.from_user.id != ADMIN_ID:
+        return
     await message.answer(
         "🎡 <b>Omad Charxpalagi & Telegram Stars</b>\n\n"
         "O‘yinni ochish uchun pastdagi tugmani bosing 👇",
