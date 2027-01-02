@@ -1519,6 +1519,9 @@ async def cmd_start(message: Message, command: CommandObject, bot: Bot) -> None:
         if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
             match_id = int(parts[1])
             target_id = int(parts[2])
+            if user.id != ADMIN_ID and target_id != user.id:
+                await message.answer("❌ Siz faqat o'zingiz uchun ovoz sotib ola olasiz!")
+                return
             match = get_battle_match(match_id)
             if not match or not match["is_active"]:
                 await message.answer("⏳ Bu Battle jangi allaqachon yakunlangan.")
@@ -2084,34 +2087,22 @@ async def sprint_watcher_loop(bot: Bot) -> None:
 
 # --- 0.7. Battle (1v1 Ovoz Berish) ---
 def battle_match_keyboard(match_id: int, p1_id: int, p1_name: str, p2_id: int, p2_name: str, v1: int, v2: int) -> InlineKeyboardMarkup:
-    rows = [
-        [
-            InlineKeyboardButton(
-                text=f"🔵 {p1_name[:22]} — {v1} ovoz",
-                callback_data=f"bvote:{match_id}:{p1_id}",
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                text=f"🔴 {p2_name[:22]} — {v2} ovoz",
-                callback_data=f"bvote:{match_id}:{p2_id}",
-            )
-        ],
-    ]
-    if BOT_USERNAME:
-        rows.append(
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text=f"⭐️ +1 {p1_name[:10]} (15⭐️)",
-                    url=f"https://t.me/{BOT_USERNAME}?start=bvote_{match_id}_{p1_id}",
-                ),
+                    text=f"🔵 {p1_name[:22]} — {v1} ovoz",
+                    callback_data=f"bvote:{match_id}:{p1_id}",
+                )
+            ],
+            [
                 InlineKeyboardButton(
-                    text=f"⭐️ +1 {p2_name[:10]} (15⭐️)",
-                    url=f"https://t.me/{BOT_USERNAME}?start=bvote_{match_id}_{p2_id}",
-                ),
-            ]
-        )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+                    text=f"🔴 {p2_name[:22]} — {v2} ovoz",
+                    callback_data=f"bvote:{match_id}:{p2_id}",
+                )
+            ],
+        ]
+    )
 
 
 async def handle_battle_join(
@@ -2336,6 +2327,7 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
         )
     kb_rows = [
         [InlineKeyboardButton(text="🔄 Natijalarni yangilash", callback_data="admin_battle_menu")],
+        [InlineKeyboardButton(text="⭐️ O'yinchiga +1 ovoz sotib olish (15 ⭐️)", callback_data="admin_battle_buy_list")],
         [InlineKeyboardButton(text="📋 Barcha raundlar / Chiqib ketganlar", callback_data="admin_battle_history")],
         [InlineKeyboardButton(text="➕ Keyingi raundga o'yinchi qo'shish (Bye)", callback_data="admin_battle_add_bye")],
         [InlineKeyboardButton(text="📢 Qolib ketgan janglarni kanalga tashlash", callback_data="admin_battle_repost_missing")],
@@ -3386,6 +3378,42 @@ async def cb_admin_reset_execute(callback: CallbackQuery) -> None:
         )
 
 
+@router.callback_query(F.data == "admin_battle_buy_list")
+async def cb_admin_battle_buy_list(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    battle = get_active_battle()
+    if not battle or battle["status"] != "fighting":
+        await callback.answer("Faol raund yo'q.", show_alert=True)
+        return
+    matches = get_battle_round_matches(battle["id"], battle["round_num"])
+    rows = []
+    for m in matches:
+        if not m.get("is_active"):
+            continue
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"⭐️ +1 {m['p1_name'][:14]} (15⭐️)",
+                    callback_data=f"buy_bvote:{m['id']}:{m['p1_id']}",
+                ),
+                InlineKeyboardButton(
+                    text=f"⭐️ +1 {m['p2_name'][:14]} (15⭐️)",
+                    callback_data=f"buy_bvote:{m['id']}:{m['p2_id']}",
+                ),
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="🔙 Orqaga", callback_data="admin_battle_menu")])
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_text(
+            "⭐️ <b>ADMIN: O'YINCHIGA +1 OVOZ SOTIB OLISH (15 ⭐️)</b>\n\n"
+            "Qaysi o'yinchiga +1 ovoz qo'shmoqchisiz? Tanlang:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )
+
+
 @router.callback_query(F.data.startswith("buy_bvote:"))
 async def cb_buy_battle_vote(callback: CallbackQuery, bot: Bot) -> None:
     parts = (callback.data or "").split(":")
@@ -3393,6 +3421,9 @@ async def cb_buy_battle_vote(callback: CallbackQuery, bot: Bot) -> None:
         return
     match_id = int(parts[1])
     target_id = int(parts[2])
+    if callback.from_user.id != ADMIN_ID and target_id != callback.from_user.id:
+        await callback.answer("❌ Siz faqat o'zingizga ovoz sotib ola olasiz!", show_alert=True)
+        return
     match = get_battle_match(match_id)
     if not match or not match["is_active"]:
         await callback.answer("⏳ Bu raund allaqachon yakunlangan!", show_alert=True)
@@ -3400,10 +3431,11 @@ async def cb_buy_battle_vote(callback: CallbackQuery, bot: Bot) -> None:
 
     await callback.answer()
     vote_price = get_battle_vote_price(match["battle_id"], match["round_num"])
+    target_name = match["p1_name"] if int(match["p1_id"]) == target_id else match["p2_name"]
     await bot.send_invoice(
         chat_id=callback.from_user.id,
-        title="⚔️ Battle +1 Ovoz (Boost)",
-        description=f"Battle jangida o'zingizga +1 qo'shimcha ovoz qo'shish ({vote_price} Telegram Stars)",
+        title=f"⚔️ {target_name[:20]} ga +1 Ovoz",
+        description=f"Battle jangida {target_name} ga +1 qo'shimcha ovoz qo'shish ({vote_price} Telegram Stars)",
         payload=f"bvote_buy:{match_id}:{target_id}",
         currency="XTR",
         prices=[LabeledPrice(label="+1 Battle Ovoz", amount=vote_price)],
