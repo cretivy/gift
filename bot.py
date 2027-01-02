@@ -51,6 +51,7 @@ KANAL_2_LINK = os.getenv("KANAL_2_LINK", "")
 DB_PATH = os.getenv("DB_PATH", "giveaway.db")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 WHEEL_APP_URL = os.getenv("WHEEL_APP_URL", "https://gift-bot-proxy.abdullayevakobir-1234.workers.dev")
+BOT_USERNAME = os.getenv("BOT_USERNAME", "")
 
 # Tanlov shartlari va sovrinlar matni (xohishingizga ko'ra tahrirlang)
 CONTEST_INFO_TEXT = (
@@ -1503,9 +1504,35 @@ async def send_add_contest_card(bot: Bot, chat_id: int, user_id: int) -> None:
 
 @router.message(CommandStart())
 async def cmd_start(message: Message, command: CommandObject, bot: Bot) -> None:
+    global BOT_USERNAME
+    if not BOT_USERNAME:
+        try:
+            BOT_USERNAME = (await bot.get_me()).username or ""
+        except Exception:
+            pass
     user = message.from_user
     if not user:
         return
+
+    if command.args and command.args.startswith("bvote_"):
+        parts = command.args.split("_")
+        if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+            match_id = int(parts[1])
+            target_id = int(parts[2])
+            match = get_battle_match(match_id)
+            if not match or not match["is_active"]:
+                await message.answer("⏳ Bu Battle jangi allaqachon yakunlangan.")
+                return
+            target_name = match["p1_name"] if int(match["p1_id"]) == target_id else match["p2_name"]
+            await bot.send_invoice(
+                chat_id=user.id,
+                title=f"⚔️ {target_name[:20]} ga +1 Ovoz",
+                description=f"Battle jangida {target_name} ga +1 qo'shimcha ovoz qo'shish (15 Telegram Stars)",
+                payload=f"bvote_buy:{match_id}:{target_id}",
+                currency="XTR",
+                prices=[LabeledPrice(label="+1 Battle Ovoz", amount=15)],
+            )
+            return
 
     if command.args == "battle":
         await handle_battle_join(bot, user.id, user.username, user.full_name, message.chat.id)
@@ -2057,22 +2084,34 @@ async def sprint_watcher_loop(bot: Bot) -> None:
 
 # --- 0.7. Battle (1v1 Ovoz Berish) ---
 def battle_match_keyboard(match_id: int, p1_id: int, p1_name: str, p2_id: int, p2_name: str, v1: int, v2: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=f"🔵 {p1_name[:22]} — {v1} ovoz",
+                callback_data=f"bvote:{match_id}:{p1_id}",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text=f"🔴 {p2_name[:22]} — {v2} ovoz",
+                callback_data=f"bvote:{match_id}:{p2_id}",
+            )
+        ],
+    ]
+    if BOT_USERNAME:
+        rows.append(
             [
                 InlineKeyboardButton(
-                    text=f"🔵 {p1_name[:22]} — {v1} ovoz",
-                    callback_data=f"bvote:{match_id}:{p1_id}",
-                )
-            ],
-            [
+                    text=f"⭐️ +1 {p1_name[:10]} (15⭐️)",
+                    url=f"https://t.me/{BOT_USERNAME}?start=bvote_{match_id}_{p1_id}",
+                ),
                 InlineKeyboardButton(
-                    text=f"🔴 {p2_name[:22]} — {v2} ovoz",
-                    callback_data=f"bvote:{match_id}:{p2_id}",
-                )
-            ],
-        ]
-    )
+                    text=f"⭐️ +1 {p2_name[:10]} (15⭐️)",
+                    url=f"https://t.me/{BOT_USERNAME}?start=bvote_{match_id}_{p2_id}",
+                ),
+            ]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def handle_battle_join(

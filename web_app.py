@@ -37,6 +37,13 @@ async def lifespan(_: FastAPI):
 
     await bot.delete_webhook(drop_pending_updates=True)
     try:
+        import bot as bot_mod
+
+        me = await bot.get_me()
+        bot_mod.BOT_USERNAME = me.username or ""
+    except Exception:
+        pass
+    try:
         await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
     except Exception as e:
         logger.warning("Menu button o'rnatilmadi: %s", e)
