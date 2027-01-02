@@ -2223,10 +2223,20 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
         ]
         with get_conn() as conn:
             latest = _fetchone(conn, "SELECT id, round_num FROM gift_battle_sessions ORDER BY id DESC LIMIT 1")
-        if latest and int(latest["round_num"]) >= 1:
+            avail_rounds = (
+                _fetchall(
+                    conn,
+                    "SELECT DISTINCT round_num FROM gift_battle_matches WHERE battle_id = ? ORDER BY round_num ASC",
+                    (latest["id"],),
+                )
+                if latest
+                else []
+            )
+        for rr in avail_rounds:
+            rnum = int(rr["round_num"])
             buttons.insert(
                 0,
-                [InlineKeyboardButton(text=f"🔄 Oxirgi raundni ({latest['round_num']}-raund) qaytadan boshlash", callback_data="admin_battle_restart_round")],
+                [InlineKeyboardButton(text=f"🔄 {rnum}-raundni qaytadan boshlash", callback_data=f"admin_battle_restart_r:{rnum}")],
             )
         buttons.append([InlineKeyboardButton(text="🔙 Orqaga", callback_data="admin_cancel")])
         kb = InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -2278,16 +2288,25 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
     for m in matches:
         v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
         lines.append(f"• {html.escape(m['p1_name'])} (<b>{v1}</b>) vs {html.escape(m['p2_name'])} (<b>{v2}</b>)")
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="🔄 Natijalarni yangilash", callback_data="admin_battle_menu")],
-            [InlineKeyboardButton(text="📋 Barcha raundlar / Chiqib ketganlar", callback_data="admin_battle_history")],
-            [InlineKeyboardButton(text=f"🔄 {round_num}-raundni noldan qayta boshlash", callback_data="admin_battle_restart_round")],
-            [InlineKeyboardButton(text="📢 Qolib ketgan janglarni kanalga tashlash", callback_data="admin_battle_repost_missing")],
-            [InlineKeyboardButton(text="🏁 Raundni yakunlash → Keyingi raund", callback_data="admin_battle_next_round")],
-            [InlineKeyboardButton(text="🛑 Battle'ni tugatish", callback_data="admin_battle_finish")],
-        ]
-    )
+    with get_conn() as conn:
+        avail_rounds = _fetchall(
+            conn,
+            "SELECT DISTINCT round_num FROM gift_battle_matches WHERE battle_id = ? ORDER BY round_num DESC",
+            (battle["id"],),
+        )
+    kb_rows = [
+        [InlineKeyboardButton(text="🔄 Natijalarni yangilash", callback_data="admin_battle_menu")],
+        [InlineKeyboardButton(text="📋 Barcha raundlar / Chiqib ketganlar", callback_data="admin_battle_history")],
+        [InlineKeyboardButton(text="📢 Qolib ketgan janglarni kanalga tashlash", callback_data="admin_battle_repost_missing")],
+        [InlineKeyboardButton(text="🏁 Raundni yakunlash → Keyingi raund", callback_data="admin_battle_next_round")],
+    ]
+    for rr in avail_rounds:
+        rnum = int(rr["round_num"])
+        kb_rows.append(
+            [InlineKeyboardButton(text=f"🔄 {rnum}-raundni qaytadan boshlash", callback_data=f"admin_battle_restart_r:{rnum}")]
+        )
+    kb_rows.append([InlineKeyboardButton(text="🛑 Battle'ni tugatish", callback_data="admin_battle_finish")])
+    kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
     if callback.message:
         await callback.message.edit_text("\n".join(lines), reply_markup=kb)
 
@@ -2669,31 +2688,43 @@ def build_battle_results_report(battle_id: int) -> list[str]:
     return chunks
 
 
-@router.callback_query(F.data == "admin_battle_restart_round")
+@router.callback_query(F.data.startswith("admin_battle_restart_r:"))
 async def cb_admin_battle_restart_round(callback: CallbackQuery, bot: Bot) -> None:
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("Ruxsat yo'q!", show_alert=True)
         return
 
+    target_round = int((callback.data or "admin_battle_restart_r:3").split(":")[1])
     with get_conn() as conn:
         latest = _fetchone(conn, "SELECT * FROM gift_battle_sessions ORDER BY id DESC LIMIT 1")
         if not latest:
             await callback.answer("Battle topilmadi!", show_alert=True)
             return
         bid = int(latest["id"])
-        r_row = _fetchone(conn, "SELECT MAX(round_num) AS max_r FROM gift_battle_matches WHERE battle_id = ?", (bid,))
-        if not r_row or not r_row["max_r"]:
-            await callback.answer("Qayta boshlash uchun raund janglari topilmadi!", show_alert=True)
-            return
-        target_round = int(r_row["max_r"])
         matches = _fetchall(
             conn,
             "SELECT * FROM gift_battle_matches WHERE battle_id = ? AND round_num = ? ORDER BY id ASC",
             (bid, target_round),
         )
+        if not matches:
+            await callback.answer(f"{target_round}-raund janglari topilmadi!", show_alert=True)
+            return
+
         round_mins = int(latest.get("round_minutes") or 120)
         round_ends = (datetime.now() + timedelta(minutes=round_mins)).isoformat(timespec="seconds")
 
+        # Keyingi raundlar (masalan 4, 5, 6, 7) va ularning ovozlarini tozalash
+        later_matches = _fetchall(
+            conn,
+            "SELECT id FROM gift_battle_matches WHERE battle_id = ? AND round_num > ?",
+            (bid, target_round),
+        )
+        for lm in later_matches:
+            _execute(conn, "DELETE FROM gift_battle_votes WHERE match_id = ?", (lm["id"],))
+        _execute(conn, "DELETE FROM gift_battle_matches WHERE battle_id = ? AND round_num > ?", (bid, target_round))
+
+        # Avval hammani eliminated=1 qilib, faqat target_round qatnashchilarini eliminated=0 ga qaytaramiz
+        _execute(conn, "UPDATE gift_battle_players SET eliminated = 1 WHERE battle_id = ?", (bid,))
         for m in matches:
             _execute(conn, "DELETE FROM gift_battle_votes WHERE match_id = ?", (m["id"],))
             _execute(
