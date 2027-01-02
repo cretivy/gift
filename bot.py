@@ -1011,15 +1011,17 @@ def get_match_vote_counts(match_id: int, p1_id: int, p2_id: int) -> tuple[int, i
         return (int(r1["cnt"]) if r1 else 0) + b1, (int(r2["cnt"]) if r2 else 0) + b2
 
 
-def add_paid_battle_vote(match_id: int, target_player_id: int) -> bool:
+def add_paid_battle_vote(match_id: int, target_player_id: int, qty: int = 1) -> bool:
+    if qty <= 0:
+        return False
     with get_conn() as conn:
         m = _fetchone(conn, "SELECT p1_id, p2_id, is_active FROM gift_battle_matches WHERE id = ?", (match_id,))
         if not m or not m["is_active"]:
             return False
         if int(m["p1_id"]) == target_player_id:
-            _execute(conn, "UPDATE gift_battle_matches SET bonus_p1 = bonus_p1 + 1 WHERE id = ?", (match_id,))
+            _execute(conn, "UPDATE gift_battle_matches SET bonus_p1 = bonus_p1 + ? WHERE id = ?", (qty, match_id))
         elif int(m["p2_id"]) == target_player_id:
-            _execute(conn, "UPDATE gift_battle_matches SET bonus_p2 = bonus_p2 + 1 WHERE id = ?", (match_id,))
+            _execute(conn, "UPDATE gift_battle_matches SET bonus_p2 = bonus_p2 + ? WHERE id = ?", (qty, match_id))
         else:
             return False
         conn.commit()
@@ -1281,6 +1283,7 @@ class AdminStates(StatesGroup):
     waiting_winner_count = State()
     waiting_ticket_target = State()
     waiting_battle_add_player = State()
+    waiting_battle_vote_qty = State()
 
 
 # ==============================================================================
@@ -3395,12 +3398,12 @@ async def cb_admin_battle_buy_list(callback: CallbackQuery) -> None:
         rows.append(
             [
                 InlineKeyboardButton(
-                    text=f"⭐️ +1 {m['p1_name'][:14]} (15⭐️)",
-                    callback_data=f"buy_bvote:{m['id']}:{m['p1_id']}",
+                    text=f"⭐️ {m['p1_name'][:15]} (15⭐️)",
+                    callback_data=f"admin_bvote_pick:{m['id']}:{m['p1_id']}",
                 ),
                 InlineKeyboardButton(
-                    text=f"⭐️ +1 {m['p2_name'][:14]} (15⭐️)",
-                    callback_data=f"buy_bvote:{m['id']}:{m['p2_id']}",
+                    text=f"⭐️ {m['p2_name'][:15]} (15⭐️)",
+                    callback_data=f"admin_bvote_pick:{m['id']}:{m['p2_id']}",
                 ),
             ]
         )
@@ -3408,10 +3411,63 @@ async def cb_admin_battle_buy_list(callback: CallbackQuery) -> None:
     await callback.answer()
     if callback.message:
         await callback.message.edit_text(
-            "⭐️ <b>ADMIN: O'YINCHIGA +1 OVOZ SOTIB OLISH (15 ⭐️)</b>\n\n"
-            "Qaysi o'yinchiga +1 ovoz qo'shmoqchisiz? Tanlang:",
+            "⭐️ <b>ADMIN: O'YINCHIGA OVOZ SOTIB OLISH (15 ⭐️ / ovoz)</b>\n\n"
+            "Qaysi o'yinchiga ovoz qo'shmoqchisiz? Tanlang:",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
+
+
+@router.callback_query(F.data.startswith("admin_bvote_pick:"))
+async def cb_admin_bvote_pick(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3:
+        return
+    match_id = int(parts[1])
+    target_id = int(parts[2])
+    match = get_battle_match(match_id)
+    if not match or not match["is_active"]:
+        await callback.answer("⏳ Bu raund allaqachon yakunlangan!", show_alert=True)
+        return
+    target_name = match["p1_name"] if int(match["p1_id"]) == target_id else match["p2_name"]
+    await state.set_state(AdminStates.waiting_battle_vote_qty)
+    await state.update_data(match_id=match_id, target_id=target_id, target_name=target_name)
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_text(
+            f"⭐️ <b>{html.escape(target_name)}</b> uchun nechta ovoz sotib olmoqchisiz?\n\n"
+            f"💰 Narxi: <b>1 ta ovoz = 15 ⭐️ Stars</b>\n"
+            f"Raqam kiriting (masalan: <code>5</code> → 75 ⭐️):",
+            reply_markup=cancel_inline_keyboard(),
+        )
+
+
+@router.message(AdminStates.waiting_battle_vote_qty)
+async def process_admin_battle_vote_qty(message: Message, state: FSMContext, bot: Bot) -> None:
+    if not message.from_user or message.from_user.id != ADMIN_ID:
+        return
+    text = (message.text or "").strip()
+    if not text.isdigit() or int(text) <= 0:
+        await message.answer("❗️ Iltimos, 0 dan katta butun son kiriting (masalan: <code>5</code>):", reply_markup=cancel_inline_keyboard())
+        return
+    qty = int(text)
+    data = await state.get_data()
+    await state.clear()
+    match_id = int(data["match_id"])
+    target_id = int(data["target_id"])
+    target_name = str(data["target_name"])
+    vote_price = get_battle_vote_price(0, 0)
+    total_stars = qty * vote_price
+    await bot.send_invoice(
+        chat_id=ADMIN_ID,
+        title=f"⚔️ {target_name[:18]} ga +{qty} Ovoz",
+        description=f"{target_name} ga +{qty} ta ovoz qo'shish ({qty} × {vote_price} = {total_stars} Telegram Stars)",
+        payload=f"bvote_buy:{match_id}:{target_id}:{qty}",
+        currency="XTR",
+        prices=[LabeledPrice(label=f"+{qty} Battle Ovoz", amount=total_stars)],
+    )
 
 
 @router.callback_query(F.data.startswith("buy_bvote:"))
@@ -3455,10 +3511,11 @@ async def on_wheel_successful_payment(message: Message, bot: Bot) -> None:
     payload = sp.invoice_payload
     if payload.startswith("bvote_buy:"):
         parts = payload.split(":")
-        if len(parts) == 3:
+        if len(parts) in (3, 4):
             match_id = int(parts[1])
             target_id = int(parts[2])
-            if add_paid_battle_vote(match_id, target_id):
+            qty = int(parts[3]) if len(parts) == 4 else 1
+            if add_paid_battle_vote(match_id, target_id, qty):
                 m = get_battle_match(match_id)
                 if m and m.get("channel_message_id"):
                     v1, v2 = get_match_vote_counts(m["id"], m["p1_id"], m["p2_id"])
@@ -3478,7 +3535,7 @@ async def on_wheel_successful_payment(message: Message, bot: Bot) -> None:
                         )
                     except Exception:
                         pass
-                await message.answer("✅ <b>To'lov qabul qilindi!</b> Battle hisobingizga <b>+1 ovoz</b> qo'shildi! ⭐️")
+                await message.answer(f"✅ <b>To'lov qabul qilindi!</b> Battle hisobiga <b>+{qty} ta ovoz</b> qo'shildi! ⭐️")
         return
 
     with get_conn() as conn:
