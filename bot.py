@@ -2378,12 +2378,6 @@ async def cb_admin_battle_post_reg(callback: CallbackQuery, bot: Bot) -> None:
 
 
 def get_battle_vote_price(battle_id: int, round_num: int) -> int:
-    matches = get_battle_round_matches(battle_id, round_num)
-    cnt = len(matches)
-    if cnt == 1:
-        return 50
-    if cnt == 2:
-        return 25
     return 15
 
 
@@ -2470,8 +2464,7 @@ async def launch_battle_round(
     except Exception:
         pass
 
-    total_pairs = len(alive) // 2
-    vote_price = 50 if total_pairs == 1 else (25 if total_pairs == 2 else 15)
+    vote_price = 15
 
     for i in range(0, len(alive) - 1, 2):
         p1 = alive[i]
