@@ -2214,16 +2214,22 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
     await callback.answer()
     battle = get_active_battle()
     if not battle:
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="👥 Botdagi barcha a'zolar bilan boshlash (2 soat/raund)", callback_data="admin_battle_from_all:120")],
-                [InlineKeyboardButton(text="▶️ Boshlash (har raund 1 soat)", callback_data="admin_battle_start_reg:60")],
-                [InlineKeyboardButton(text="▶️ Boshlash (har raund 2 soat — tavsiya)", callback_data="admin_battle_start_reg:120")],
-                [InlineKeyboardButton(text="▶️ Boshlash (har raund 4 soat)", callback_data="admin_battle_start_reg:240")],
-                [InlineKeyboardButton(text="▶️ Boshlash (har raund 6 soat)", callback_data="admin_battle_start_reg:360")],
-                [InlineKeyboardButton(text="🔙 Orqaga", callback_data="admin_cancel")],
-            ]
-        )
+        buttons = [
+            [InlineKeyboardButton(text="👥 Botdagi barcha a'zolar bilan boshlash (2 soat/raund)", callback_data="admin_battle_from_all:120")],
+            [InlineKeyboardButton(text="▶️ Boshlash (har raund 1 soat)", callback_data="admin_battle_start_reg:60")],
+            [InlineKeyboardButton(text="▶️ Boshlash (har raund 2 soat — tavsiya)", callback_data="admin_battle_start_reg:120")],
+            [InlineKeyboardButton(text="▶️ Boshlash (har raund 4 soat)", callback_data="admin_battle_start_reg:240")],
+            [InlineKeyboardButton(text="▶️ Boshlash (har raund 6 soat)", callback_data="admin_battle_start_reg:360")],
+        ]
+        with get_conn() as conn:
+            latest = _fetchone(conn, "SELECT id, round_num FROM gift_battle_sessions ORDER BY id DESC LIMIT 1")
+        if latest and int(latest["round_num"]) >= 1:
+            buttons.insert(
+                0,
+                [InlineKeyboardButton(text=f"🔄 Oxirgi raundni ({latest['round_num']}-raund) qaytadan boshlash", callback_data="admin_battle_restart_round")],
+            )
+        buttons.append([InlineKeyboardButton(text="🔙 Orqaga", callback_data="admin_cancel")])
+        kb = InlineKeyboardMarkup(inline_keyboard=buttons)
         if callback.message:
             await callback.message.edit_text(
                 "⚔️ <b>BATTLE (1v1 OVOZ BERISH — TO'LIQ AVTOMATIK)</b>\n\n"
@@ -2276,6 +2282,7 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
         inline_keyboard=[
             [InlineKeyboardButton(text="🔄 Natijalarni yangilash", callback_data="admin_battle_menu")],
             [InlineKeyboardButton(text="📋 Barcha raundlar / Chiqib ketganlar", callback_data="admin_battle_history")],
+            [InlineKeyboardButton(text=f"🔄 {round_num}-raundni noldan qayta boshlash", callback_data="admin_battle_restart_round")],
             [InlineKeyboardButton(text="📢 Qolib ketgan janglarni kanalga tashlash", callback_data="admin_battle_repost_missing")],
             [InlineKeyboardButton(text="🏁 Raundni yakunlash → Keyingi raund", callback_data="admin_battle_next_round")],
             [InlineKeyboardButton(text="🛑 Battle'ni tugatish", callback_data="admin_battle_finish")],
@@ -2660,6 +2667,122 @@ def build_battle_results_report(battle_id: int) -> list[str]:
     if lines:
         chunks.append("\n".join(lines))
     return chunks
+
+
+@router.callback_query(F.data == "admin_battle_restart_round")
+async def cb_admin_battle_restart_round(callback: CallbackQuery, bot: Bot) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+
+    with get_conn() as conn:
+        latest = _fetchone(conn, "SELECT * FROM gift_battle_sessions ORDER BY id DESC LIMIT 1")
+        if not latest:
+            await callback.answer("Battle topilmadi!", show_alert=True)
+            return
+        bid = int(latest["id"])
+        r_row = _fetchone(conn, "SELECT MAX(round_num) AS max_r FROM gift_battle_matches WHERE battle_id = ?", (bid,))
+        if not r_row or not r_row["max_r"]:
+            await callback.answer("Qayta boshlash uchun raund janglari topilmadi!", show_alert=True)
+            return
+        target_round = int(r_row["max_r"])
+        matches = _fetchall(
+            conn,
+            "SELECT * FROM gift_battle_matches WHERE battle_id = ? AND round_num = ? ORDER BY id ASC",
+            (bid, target_round),
+        )
+        round_mins = int(latest.get("round_minutes") or 120)
+        round_ends = (datetime.now() + timedelta(minutes=round_mins)).isoformat(timespec="seconds")
+
+        for m in matches:
+            _execute(conn, "DELETE FROM gift_battle_votes WHERE match_id = ?", (m["id"],))
+            _execute(
+                conn,
+                "UPDATE gift_battle_matches SET bonus_p1 = 0, bonus_p2 = 0, winner_id = NULL, is_active = 1, channel_message_id = NULL WHERE id = ?",
+                (m["id"],),
+            )
+            _execute(
+                conn,
+                "UPDATE gift_battle_players SET eliminated = 0 WHERE battle_id = ? AND user_id IN (?, ?)",
+                (bid, m["p1_id"], m["p2_id"]),
+            )
+        _execute(
+            conn,
+            "UPDATE gift_battle_sessions SET status = 'fighting', round_num = ?, round_ends_at = ? WHERE id = ?",
+            (target_round, round_ends, bid),
+        )
+        conn.commit()
+
+    await callback.answer(f"{target_round}-raund qaytadan boshlanmoqda...")
+    hours = round_mins // 60
+    dur_label = f"{hours} soat" if hours >= 1 else f"{round_mins} daqiqa"
+    vote_price = get_battle_vote_price(bid, target_round)
+    players_map = {int(p["user_id"]): p for p in get_battle_players(bid)}
+
+    await safe_send_message(
+        bot,
+        chat_id=KANAL_2,
+        text=(
+            f"⚔️ <b>BATTLE {target_round}-RAUND QAYTADAN BOSHLANDI!</b>\n\n"
+            f"⏱ Davomiyligi: <b>{dur_label}</b>\n"
+            f"📊 Juftliklarga ovoz bering! (Faqat <b>{KANAL_2}</b> obunachilari ovoz bera oladi)"
+        ),
+    )
+
+    for idx, m in enumerate(matches, start=1):
+        p1_info = players_map.get(int(m["p1_id"]), {})
+        p2_info = players_map.get(int(m["p2_id"]), {})
+        p1_tag = f"@{p1_info['username']}" if p1_info.get("username") else html.escape(m["p1_name"])
+        p2_tag = f"@{p2_info['username']}" if p2_info.get("username") else html.escape(m["p2_name"])
+        sent_msg = await safe_send_message(
+            bot,
+            chat_id=KANAL_2,
+            text=format_battle_match_text(
+                target_round, idx, m["p1_name"], p1_tag, m["p2_name"], p2_tag, round_mins * 60, vote_price
+            ),
+            reply_markup=battle_match_keyboard(
+                m["id"], m["p1_id"], m["p1_name"], m["p2_id"], m["p2_name"], 0, 0
+            ),
+        )
+        if sent_msg:
+            set_battle_match_message(m["id"], sent_msg.message_id)
+            channel_slug = KANAL_2.lstrip("@")
+            post_url = f"https://t.me/{channel_slug}/{sent_msg.message_id}" if KANAL_2.startswith("@") else build_channel_url(KANAL_2, KANAL_2_LINK)
+        else:
+            post_url = build_channel_url(KANAL_2, KANAL_2_LINK)
+
+        for my_id, opp_name in ((m["p1_id"], m["p2_name"]), (m["p2_id"], m["p1_name"])):
+            share_msg = quote(
+                f"⚔️ Battle'da qatnashyapman! Menga ovoz berib yuboring (avval {KANAL_2} kanaliga obuna bo'ling) 👇"
+            )
+            share_url = f"https://t.me/share/url?url={quote(post_url)}&text={share_msg}"
+            post_kb = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text="⚔️ Ovoz berish postiga o'tish", url=post_url)],
+                    [InlineKeyboardButton(text="📤 Tanishlarga yuborish (Ovoz yig'ish)", url=share_url)],
+                    [InlineKeyboardButton(text=f"⭐️ +1 Ovoz sotib olish ({vote_price} ⭐️)", callback_data=f"buy_bvote:{m['id']}:{my_id}")],
+                ]
+            )
+            await safe_send_message(
+                bot,
+                chat_id=int(my_id),
+                text=(
+                    f"⚔️ <b>BATTLE {target_round}-RAUND QAYTADAN BOSHLANDI!</b>\n\n"
+                    f"🎯 Sizning raqibingiz: <b>{html.escape(opp_name)}</b>\n"
+                    f"⏱ Davomiyligi: <b>{dur_label}</b>\n"
+                    f"🎁 Sovrin: <b>Eksklyuziv NFT Gift (200,000 so'mlik) 💎</b>\n\n"
+                    f"📢 Pastdagi tugma orqali tanishlaringizga yuboring!"
+                ),
+                reply_markup=post_kb,
+            )
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(3.1)
+
+    await bot.send_message(
+        chat_id=ADMIN_ID,
+        text=f"✅ {target_round}-raund ({len(matches)} ta jang) o'sha juftliklar bilan qaytadan boshlandi!",
+        reply_markup=admin_panel_keyboard(),
+    )
 
 
 @router.callback_query(F.data == "admin_battle_history")
