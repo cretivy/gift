@@ -1279,6 +1279,7 @@ class AdminStates(StatesGroup):
     waiting_broadcast = State()
     waiting_winner_count = State()
     waiting_ticket_target = State()
+    waiting_battle_add_player = State()
 
 
 # ==============================================================================
@@ -2297,6 +2298,7 @@ async def cb_admin_battle_menu(callback: CallbackQuery) -> None:
     kb_rows = [
         [InlineKeyboardButton(text="🔄 Natijalarni yangilash", callback_data="admin_battle_menu")],
         [InlineKeyboardButton(text="📋 Barcha raundlar / Chiqib ketganlar", callback_data="admin_battle_history")],
+        [InlineKeyboardButton(text="➕ Keyingi raundga o'yinchi qo'shish (Bye)", callback_data="admin_battle_add_bye")],
         [InlineKeyboardButton(text="📢 Qolib ketgan janglarni kanalga tashlash", callback_data="admin_battle_repost_missing")],
         [InlineKeyboardButton(text="🏁 Raundni yakunlash → Keyingi raund", callback_data="admin_battle_next_round")],
     ]
@@ -2723,9 +2725,33 @@ async def cb_admin_battle_restart_round(callback: CallbackQuery, bot: Bot) -> No
             _execute(conn, "DELETE FROM gift_battle_votes WHERE match_id = ?", (lm["id"],))
         _execute(conn, "DELETE FROM gift_battle_matches WHERE battle_id = ? AND round_num > ?", (bid, target_round))
 
-        # Avval hammani eliminated=1 qilib, faqat target_round qatnashchilarini eliminated=0 ga qaytaramiz
-        _execute(conn, "UPDATE gift_battle_players SET eliminated = 1 WHERE battle_id = ?", (bid,))
+        # Oldingi raundlarda (< target_round) mag'lub bo'lganlarni aniqlaymiz
+        prior_matches = _fetchall(
+            conn,
+            "SELECT p1_id, p2_id, winner_id FROM gift_battle_matches WHERE battle_id = ? AND round_num < ?",
+            (bid, target_round),
+        )
+        eliminated_before: set[int] = set()
+        for pm in prior_matches:
+            wid = pm.get("winner_id")
+            if wid and int(wid) > 0:
+                loser_id = int(pm["p2_id"]) if int(wid) == int(pm["p1_id"]) else int(pm["p1_id"])
+                eliminated_before.add(loser_id)
+
+        all_players = _fetchall(conn, "SELECT * FROM gift_battle_players WHERE battle_id = ?", (bid,))
+        for pl in all_players:
+            uid = int(pl["user_id"])
+            elim_val = 1 if uid in eliminated_before else 0
+            _execute(
+                conn,
+                "UPDATE gift_battle_players SET eliminated = ? WHERE battle_id = ? AND user_id = ?",
+                (elim_val, bid, uid),
+            )
+
+        paired_ids: set[int] = set()
         for m in matches:
+            paired_ids.add(int(m["p1_id"]))
+            paired_ids.add(int(m["p2_id"]))
             _execute(conn, "DELETE FROM gift_battle_votes WHERE match_id = ?", (m["id"],))
             _execute(
                 conn,
@@ -2743,6 +2769,10 @@ async def cb_admin_battle_restart_round(callback: CallbackQuery, bot: Bot) -> No
             (target_round, round_ends, bid),
         )
         conn.commit()
+        bye_players = [
+            pl for pl in all_players
+            if int(pl["user_id"]) not in eliminated_before and int(pl["user_id"]) not in paired_ids
+        ]
 
     await callback.answer(f"{target_round}-raund qaytadan boshlanmoqda...")
     hours = round_mins // 60
@@ -2809,9 +2839,104 @@ async def cb_admin_battle_restart_round(callback: CallbackQuery, bot: Bot) -> No
             await asyncio.sleep(0.05)
         await asyncio.sleep(3.1)
 
+    for bp in bye_players:
+        await safe_send_message(
+            bot,
+            chat_id=KANAL_2,
+            text=f"🍀 <b>{html.escape(bp['full_name'])}</b> juftsiz qolgani uchun keyingi raundga avtomatik o'tadi!",
+        )
+        await safe_send_message(
+            bot,
+            chat_id=int(bp["user_id"]),
+            text=(
+                f"🍀 <b>Omadingiz keldi!</b>\n\n"
+                f"Battle {target_round}-raundida juftsiz qolganingiz uchun "
+                f"keyingi raundga avtomatik o'tdingiz!"
+            ),
+        )
+
     await bot.send_message(
         chat_id=ADMIN_ID,
         text=f"✅ {target_round}-raund ({len(matches)} ta jang) o'sha juftliklar bilan qaytadan boshlandi!",
+        reply_markup=admin_panel_keyboard(),
+    )
+
+
+@router.callback_query(F.data == "admin_battle_add_bye")
+async def cb_admin_battle_add_bye(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Ruxsat yo'q!", show_alert=True)
+        return
+    await state.set_state(AdminStates.waiting_battle_add_player)
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_text(
+            "➕ <b>KEYINGI RAUNDGA O'YINCHI QO'SHISH</b>\n\n"
+            "Juftsiz qolib avtomatik o'tgan o'yinchining <b>ismi</b>, <code>@username</code> i yoki <code>ID</code> raqamini yuboring (masalan: <code>Asl</code>):",
+            reply_markup=cancel_inline_keyboard(),
+        )
+
+
+@router.message(AdminStates.waiting_battle_add_player)
+async def process_admin_battle_add_bye(message: Message, state: FSMContext, bot: Bot) -> None:
+    if not message.from_user or message.from_user.id != ADMIN_ID:
+        return
+    query = (message.text or "").strip()
+    if not query:
+        await message.answer("Iltimos, ism, @username yoki ID yuboring.", reply_markup=cancel_inline_keyboard())
+        return
+
+    battle = get_active_battle()
+    if not battle:
+        await state.clear()
+        await message.answer("Faol Battle topilmadi.", reply_markup=admin_panel_keyboard())
+        return
+
+    bid = int(battle["id"])
+    with get_conn() as conn:
+        if query.isdigit():
+            pl = _fetchone(
+                conn,
+                "SELECT * FROM gift_battle_players WHERE battle_id = ? AND user_id = ?",
+                (bid, int(query)),
+            )
+        else:
+            q_clean = query.lstrip("@").lower()
+            pl = _fetchone(
+                conn,
+                "SELECT * FROM gift_battle_players WHERE battle_id = ? AND (LOWER(username) = ? OR LOWER(full_name) LIKE ?)",
+                (bid, q_clean, f"%{q_clean}%"),
+            )
+        if not pl:
+            await message.answer(
+                f"❌ «{html.escape(query)}» Battle qatnashchilari orasida topilmadi. Boshqa ism/@username/ID kiriting:",
+                reply_markup=cancel_inline_keyboard(),
+            )
+            return
+        _execute(
+            conn,
+            "UPDATE gift_battle_players SET eliminated = 0 WHERE battle_id = ? AND user_id = ?",
+            (bid, pl["user_id"]),
+        )
+        conn.commit()
+
+    await state.clear()
+    await safe_send_message(
+        bot,
+        chat_id=KANAL_2,
+        text=f"🍀 <b>{html.escape(pl['full_name'])}</b> juftsiz qolgani uchun keyingi raundga avtomatik o'tadi!",
+    )
+    await safe_send_message(
+        bot,
+        chat_id=int(pl["user_id"]),
+        text=(
+            f"🍀 <b>Omadingiz keldi!</b>\n\n"
+            f"Battle {battle['round_num']}-raundida juftsiz qolganingiz uchun "
+            f"keyingi raundga avtomatik o'tdingiz!"
+        ),
+    )
+    await message.answer(
+        f"✅ <b>{html.escape(pl['full_name'])}</b> keyingi raundga qo'shildi va {KANAL_2} kanaliga e'lon yuborildi!",
         reply_markup=admin_panel_keyboard(),
     )
 
